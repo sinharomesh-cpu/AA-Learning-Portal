@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { archiveChapter, discardChapter, discardStaleChapters, getBookForViewer } from '@/server/books';
+import {
+  archiveChapter,
+  discardChapter,
+  discardStaleChapters,
+  getBookForViewer,
+  setBookChapters,
+} from '@/server/books';
 import { discardDraft, publish, readChapter, saveDraft, startDraft } from '@/server/conceptDiagrams';
 import { requestLesson, withdrawLesson } from '@/server/lessons';
+import { requestMaterial, shareMaterial } from '@/server/materialRequests';
 import type { DiagramContent } from '@/lib/conceptDiagram';
 import { singlePdfBook } from './bookFixtures';
 import { actor, freshDatabase, settle, untilWaiting, type Pg } from './concurrency';
@@ -347,6 +354,62 @@ describe.skipIf(FILES.length === 0)('L-2: the single-chapter archive refuses a c
     await sql`INSERT INTO worksheets (teacher_id, kind, title, grade, board, subject, source_chapter_id)
               VALUES (${f.t}, 'exercise', 'Sample worksheet', 5, 'CBSE', 'science', ${f.c2})`;
     await refused(f, f.c2, 'homework');
+  });
+
+  it("shared for a lesson (material request): the chapter a parent shared in answer to a teacher's request; also once the request is closed", async () => {
+    const f = await family();
+    // A lesson on chapter 1; the teacher asks for extra material; the parent answers with chapter 2.
+    const r = await requestLesson(sql, f.parent, {
+      childId: f.child,
+      teacherId: f.t,
+      subject: 'science',
+      priceMinor: String(Math.floor((60000 * 30 * 2 + 60) / 120)),
+      currency: 'INR',
+      basis: 'listed',
+      startsAt: START.toISOString(),
+      minutes: '30',
+      chapterIds: [f.c1],
+    });
+    expect(r.ok).toBe(true);
+    const [l] = await sql<
+      { id: string }[]
+    >`SELECT lesson_id AS id FROM lesson_chapters WHERE book_chapter_id = ${f.c1}`;
+    expect(
+      await requestMaterial(sql, f.t, { lessonId: l!.id, description: 'The exercises on water (sample)' }),
+    ).toMatchObject({
+      ok: true,
+    });
+    const [m] = await sql<{ id: string }[]>`SELECT id FROM material_requests WHERE lesson_id = ${l!.id}`;
+    // Before it is shared, chapter 2 is used by nothing: this is the reference under test, and only it.
+    expect((await sql`SELECT 1 FROM lesson_chapters WHERE book_chapter_id = ${f.c2}`).length).toBe(0);
+    expect((await sql`SELECT 1 FROM chapter_concept_diagrams WHERE chapter_id = ${f.c2}`).length).toBe(0);
+    expect(await shareMaterial(sql, f.parent, { requestId: m!.id, bookId: f.book, chapterId: f.c2 })).toMatchObject({
+      ok: true,
+    });
+    expect((await sql`SELECT shared_chapter_id FROM material_requests WHERE id = ${m!.id}`)[0]!.shared_chapter_id).toBe(
+      f.c2,
+    );
+    await refused(f, f.c2, 'shares');
+    // The same protection on the F-2 path: re-splitting may not replace the shared chapter either.
+    const before = await rows(f.c2);
+    expect(
+      await setBookChapters(sql, f.parent, f.book, {
+        chapters: [
+          { number: 1, title: 'Plants around us', firstPage: 3, lastPage: 10, origin: 'typed' },
+          { number: 2, title: 'Water, re-cut', firstPage: 11, lastPage: 14, origin: 'typed' },
+          { number: 3, title: 'Air', firstPage: 15, lastPage: 20, origin: 'typed' },
+        ],
+        method: 'manual',
+        pageOffset: null,
+      }),
+    ).toEqual({ ok: false, reason: 'in_use', use: 'shares' });
+    expect(await rows(f.c2)).toBe(before);
+    // Historical: the lesson is withdrawn, which closes the request; the record still names the chapter.
+    expect((await withdrawLesson(sql, f.parent, l!.id)).ok).toBe(true);
+    expect((await sql`SELECT shared_chapter_id FROM material_requests WHERE id = ${m!.id}`)[0]!.shared_chapter_id).toBe(
+      f.c2,
+    );
+    await refused(f, f.c2, 'shares');
   });
 
   it('a chapter nothing uses is archived as before; its neighbour in use is unaffected', async () => {

@@ -5,6 +5,7 @@ import {
   mayOversee,
   oversightPermissionInstalled,
   readOversightChapter,
+  auditOversightRefusal,
   restoreDiagram,
   takeDownDiagram,
 } from '@/server/conceptDiagramOversight';
@@ -234,11 +235,13 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 takedown and restoration
     expect(
       (await sql`SELECT count(*)::int AS n FROM concept_diagram_takedowns WHERE diagram_id = ${w.teacherV1}`)[0]!.n,
     ).toBe(2);
-    expect(await audits('CONCEPT_DIAGRAM_TAKEN_DOWN', who)).toEqual(['success']); // 'already down' is not an attempt worth an entry
-    expect(await audits('CONCEPT_DIAGRAM_RESTORED', who)).toEqual(['success']);
+    // Every attempt has its own audit row, in order: the takedown, then the refused second one;
+    // the restore refused for its reason, the restore, then the refused second one.
+    expect(await audits('CONCEPT_DIAGRAM_TAKEN_DOWN', who)).toEqual(['success', 'failure']);
+    expect(await audits('CONCEPT_DIAGRAM_RESTORED', who)).toEqual(['failure', 'success', 'failure']);
     expect(await audits('CONCEPT_DIAGRAM_TAKEN_DOWN', superadmin)).toContain('success');
     const [a] =
-      await sql`SELECT subject_id, details FROM audit_events WHERE event_type = 'CONCEPT_DIAGRAM_TAKEN_DOWN' AND actor_id = ${who}`;
+      await sql`SELECT subject_id, details FROM audit_events WHERE event_type = 'CONCEPT_DIAGRAM_TAKEN_DOWN' AND actor_id = ${who} AND outcome = 'success'`;
     expect(a!.subject_id).toBe(w.t);
     expect(a!.details).toMatchObject({ chapterId: w.ch, version: 1, role: 'teacher' });
     expect(JSON.stringify(a!.details)).not.toContain('mislead'); // the reason text lives on the takedown row only
@@ -347,3 +350,306 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight permission: it
     }
   });
 });
+
+// ============================================================================================
+// Audit policy (PO direction 14 Nov 2026, 23:08 IST): every submitted attempt ends in exactly one
+// audit row; a refusal row cannot be lost when the business transaction is rejected.
+describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: audit outcome for every attempt', () => {
+  type Row = { event_type: string; outcome: string; subject_id: string | null; details: Record<string, unknown> };
+  const trail = (actor: string) =>
+    sql<Row[]>`SELECT event_type, outcome, subject_id, details FROM audit_events
+               WHERE actor_id = ${actor} AND (event_type IN ('CONCEPT_DIAGRAM_TAKEN_DOWN', 'CONCEPT_DIAGRAM_RESTORED'))
+               ORDER BY id`;
+  const takedowns = async (id: string) =>
+    (
+      await sql<{ s: string }[]>`SELECT coalesce(string_agg(concat_ws('|', id, taken_down_by, reason, taken_down_at,
+          restored_by, restore_reason, restored_at), ';' ORDER BY taken_down_at, id), '') AS s
+        FROM concept_diagram_takedowns WHERE diagram_id = ${id}`
+    )[0]!.s;
+  const NONE = '00000000-0000-4000-8000-00000000dead';
+
+  it('take down: one row per attempt for success, invalid reason, missing version, malformed id, a draft and already-down', async () => {
+    const w = await world();
+    const who = await admin(['content_oversight']);
+    await startDraft(sql, w.t, w.ch); // teacher v2, a draft
+    const draft = await w.id(w.t, 2);
+    const steps: Array<[string, unknown, object, string, string | null]> = [
+      [w.teacherV1, 'too short', { ok: false, reason: 'reason' }, 'failure', 'reason'],
+      [w.teacherV1, undefined, { ok: false, reason: 'reason' }, 'failure', 'reason'],
+      [w.teacherV1, 'x'.repeat(501), { ok: false, reason: 'reason' }, 'failure', 'reason'],
+      [NONE, REASON, { ok: false, reason: 'not_found' }, 'failure', 'not_found'],
+      ['not-a-uuid', REASON, { ok: false, reason: 'not_found' }, 'failure', 'not_found'],
+      [draft, REASON, { ok: false, reason: 'not_found' }, 'failure', 'not_found'],
+      [w.teacherV1, REASON, { ok: true }, 'success', null],
+      [w.teacherV1, REASON, { ok: false, reason: 'already_down' }, 'failure', 'already_down'],
+    ];
+    let n = 0;
+    for (const [id, reason, result, outcome, detail] of steps) {
+      const before = await takedowns(w.teacherV1);
+      expect(await takeDownDiagram(sql, who, id, reason), `${detail}`).toEqual(result);
+      const rows = await trail(who);
+      expect(rows.length, 'exactly one new audit row per attempt').toBe(++n);
+      const last = rows[rows.length - 1]!;
+      expect(last.event_type).toBe('CONCEPT_DIAGRAM_TAKEN_DOWN');
+      expect(last.outcome).toBe(outcome);
+      if (detail) {
+        expect(last.details.result).toBe(detail);
+        expect(last.subject_id).toBeNull();
+        expect(await takedowns(w.teacherV1), 'a refused attempt changes nothing').toBe(before);
+      } else {
+        expect(last.details).not.toHaveProperty('result');
+        expect(last.details).toMatchObject({ diagramId: w.teacherV1, chapterId: w.ch, version: 1, role: 'teacher' });
+        expect(last.subject_id).toBe(w.t);
+      }
+      expect(last.details.diagramId).toBe(id === 'not-a-uuid' ? 'invalid' : id);
+      // The reason text is never copied into the audit log; only its length, for a refused reason.
+      expect(JSON.stringify(last.details)).not.toContain('mislead');
+      expect(JSON.stringify(last.details)).not.toContain('too short');
+    }
+    expect((await trail(who))[0]!.details.reasonLength).toBe(9);
+    expect((await sql`SELECT 1 FROM concept_diagram_takedowns WHERE diagram_id = ${draft}`).length).toBe(0);
+  });
+
+  it('restore: one row per attempt for not-taken-down, invalid reason, missing version, a draft, success and a second restore', async () => {
+    const w = await world();
+    const who = await admin(['content_oversight']);
+    await startDraft(sql, w.t, w.ch);
+    const draft = await w.id(w.t, 2);
+    expect(await restoreDiagram(sql, who, w.teacherV1, RESTORE)).toEqual({ ok: false, reason: 'not_down' }); // never taken down
+    expect(await takeDownDiagram(sql, superadmin, w.teacherV1, REASON)).toEqual({ ok: true });
+    const down = await takedowns(w.teacherV1);
+    expect(await restoreDiagram(sql, who, w.teacherV1, 'short')).toEqual({ ok: false, reason: 'reason' });
+    expect(await restoreDiagram(sql, who, NONE, RESTORE)).toEqual({ ok: false, reason: 'not_found' });
+    expect(await restoreDiagram(sql, who, draft, RESTORE)).toEqual({ ok: false, reason: 'not_found' });
+    expect(await restoreDiagram(sql, who, w.parentV1, RESTORE)).toEqual({ ok: false, reason: 'not_down' }); // another version
+    expect(await takedowns(w.teacherV1)).toBe(down); // four refusals changed nothing
+    expect(await restoreDiagram(sql, who, w.teacherV1, RESTORE)).toEqual({ ok: true });
+    expect(await restoreDiagram(sql, who, w.teacherV1, RESTORE)).toEqual({ ok: false, reason: 'not_down' }); // restored already
+    const rows = await trail(who);
+    expect(rows.map((r) => [r.outcome, r.details.result ?? null])).toEqual([
+      ['failure', 'not_down'],
+      ['failure', 'reason'],
+      ['failure', 'not_found'],
+      ['failure', 'not_found'],
+      ['failure', 'not_down'],
+      ['success', null],
+      ['failure', 'not_down'],
+    ]);
+    expect(rows.every((r) => r.event_type === 'CONCEPT_DIAGRAM_RESTORED')).toBe(true);
+    expect(rows[5]!.subject_id).toBe(w.t);
+    expect(JSON.stringify(rows.map((r) => r.details))).not.toContain('acceptable'); // restore reason text not in the log
+  });
+
+  it('unauthorised attempts: each role gets one denied row per attempt, with the result named; a turned-off Admin too', async () => {
+    const w = await world();
+    const without = await admin(['accounts', 'audit_log']);
+    const off = await admin(['content_oversight']);
+    await sql`UPDATE accounts SET status = 'deactivated' WHERE id = ${off}`;
+    for (const who of [without, off, w.parent, w.t, w.a]) {
+      expect(await takeDownDiagram(sql, who, w.teacherV1, REASON)).toEqual({ ok: false, reason: 'denied' });
+      expect(await restoreDiagram(sql, who, w.teacherV1, RESTORE)).toEqual({ ok: false, reason: 'denied' });
+      // Denied comes first: a refused actor learns nothing about the version or the reason.
+      expect(await takeDownDiagram(sql, who, NONE, 'short')).toEqual({ ok: false, reason: 'denied' });
+      const rows = await trail(who);
+      expect(rows.map((r) => [r.event_type, r.outcome, r.details.result])).toEqual([
+        ['CONCEPT_DIAGRAM_TAKEN_DOWN', 'denied', 'permission'],
+        ['CONCEPT_DIAGRAM_RESTORED', 'denied', 'permission'],
+        ['CONCEPT_DIAGRAM_TAKEN_DOWN', 'denied', 'permission'],
+      ]);
+    }
+    expect(await takedowns(w.teacherV1)).toBe('');
+  });
+
+  it('refusals decided before the server function (signed out, wrong role, security check not finished) are recorded as denied', async () => {
+    const w = await world();
+    const pending = await admin(['content_oversight']);
+    await auditOversightRefusal(sql, 'CONCEPT_DIAGRAM_TAKEN_DOWN', pending, 'security_check', {
+      diagramId: w.teacherV1,
+    });
+    await auditOversightRefusal(sql, 'CONCEPT_DIAGRAM_RESTORED', w.parent, 'role', { diagramId: w.teacherV1 });
+    expect((await trail(pending)).map((r) => [r.outcome, r.details.result])).toEqual([['denied', 'security_check']]);
+    expect((await trail(w.parent)).map((r) => [r.outcome, r.details.result])).toEqual([['denied', 'role']]);
+    const marker = `signed-out-${Date.now()}`;
+    await auditOversightRefusal(sql, 'CONCEPT_DIAGRAM_TAKEN_DOWN', null, 'signed_out', {
+      diagramId: 'invalid',
+      marker,
+    });
+    const [anon] = await sql<Row[]>`SELECT event_type, outcome, subject_id, details FROM audit_events
+      WHERE actor_id IS NULL AND details->>'marker' = ${marker}`;
+    expect(anon).toMatchObject({ outcome: 'denied', details: { result: 'signed_out' } });
+  });
+
+  it('the audit row survives a REJECTED business transaction (take down and restore), and nothing else was written', async () => {
+    const w = await world();
+    const who = await admin(['content_oversight']);
+    // Make the database reject the business transaction after the application has started it.
+    await sql.unsafe(`
+      CREATE FUNCTION test_reject_takedown() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'test: transaction rejected' USING ERRCODE = 'P0001'; END $$;
+      CREATE TRIGGER a_test_reject_takedown BEFORE INSERT ON concept_diagram_takedowns
+        FOR EACH ROW EXECUTE FUNCTION test_reject_takedown();`);
+    try {
+      await expect(takeDownDiagram(sql, who, w.teacherV1, REASON)).rejects.toThrow(/transaction rejected/);
+    } finally {
+      await sql.unsafe('DROP TRIGGER a_test_reject_takedown ON concept_diagram_takedowns');
+    }
+    expect(await takedowns(w.teacherV1)).toBe(''); // rolled back
+    expect((await trail(who)).map((r) => [r.event_type, r.outcome, r.details.result])).toEqual([
+      ['CONCEPT_DIAGRAM_TAKEN_DOWN', 'failure', 'error'],
+    ]);
+
+    expect(await takeDownDiagram(sql, who, w.teacherV1, REASON)).toEqual({ ok: true });
+    const down = await takedowns(w.teacherV1);
+    await sql.unsafe(`
+      CREATE TRIGGER a_test_reject_takedown BEFORE UPDATE ON concept_diagram_takedowns
+        FOR EACH ROW EXECUTE FUNCTION test_reject_takedown();`);
+    try {
+      await expect(restoreDiagram(sql, who, w.teacherV1, RESTORE)).rejects.toThrow(/transaction rejected/);
+    } finally {
+      await sql.unsafe(
+        'DROP TRIGGER a_test_reject_takedown ON concept_diagram_takedowns; DROP FUNCTION test_reject_takedown()',
+      );
+    }
+    expect(await takedowns(w.teacherV1)).toBe(down); // still taken down, unchanged
+    expect((await trail(who)).map((r) => [r.event_type, r.outcome, r.details.result ?? null])).toEqual([
+      ['CONCEPT_DIAGRAM_TAKEN_DOWN', 'failure', 'error'],
+      ['CONCEPT_DIAGRAM_TAKEN_DOWN', 'success', null],
+      ['CONCEPT_DIAGRAM_RESTORED', 'failure', 'error'],
+    ]);
+  });
+
+  it('a success row and its change stand or fall together: if the audit row cannot be written, nothing is taken down', async () => {
+    const w = await world();
+    const who = await admin(['content_oversight']);
+    await sql.unsafe(`
+      CREATE FUNCTION test_reject_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'test: audit rejected' USING ERRCODE = 'P0001'; END $$;
+      CREATE TRIGGER a_test_reject_audit BEFORE INSERT ON audit_events
+        FOR EACH ROW WHEN (NEW.outcome = 'success' AND NEW.event_type = 'CONCEPT_DIAGRAM_TAKEN_DOWN')
+        EXECUTE FUNCTION test_reject_audit();`);
+    try {
+      await expect(takeDownDiagram(sql, who, w.teacherV1, REASON)).rejects.toThrow(/audit rejected/);
+    } finally {
+      await sql.unsafe('DROP TRIGGER a_test_reject_audit ON audit_events; DROP FUNCTION test_reject_audit()');
+    }
+    expect(await takedowns(w.teacherV1)).toBe('');
+    expect((await trail(who)).map((r) => [r.outcome, r.details.result])).toEqual([['failure', 'error']]);
+  });
+
+  it('reading a chapter that does not exist is recorded too', async () => {
+    const who = await admin(['content_oversight']);
+    expect(await readOversightChapter(sql, who, NONE)).toBeNull();
+    expect(await readOversightChapter(sql, who, 'not-a-uuid')).toBeNull();
+    const rows = await sql<Row[]>`SELECT event_type, outcome, subject_id, details FROM audit_events
+      WHERE actor_id = ${who} AND event_type = 'CONCEPT_DIAGRAM_ADMIN_READ' ORDER BY id`;
+    expect(rows.map((r) => [r.outcome, r.details.result, r.details.chapterId])).toEqual([
+      ['failure', 'not_found', NONE],
+      ['failure', 'not_found', 'invalid'],
+    ]);
+  });
+});
+
+describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: what a permitted Admin can NOT see', () => {
+  it('no draft, no child identity, no lesson and no book page: only titles, author names, released diagrams and takedown history', async () => {
+    const w = await world();
+    const who = await admin(['content_oversight']);
+    await startDraft(sql, w.t, w.ch);
+    await saveDraft(sql, w.t, w.ch, content('TEACHER DRAFT ONLY (sample)'));
+    await startDraft(sql, w.parent, w.ch);
+    await saveDraft(sql, w.parent, w.ch, content('PARENT DRAFT ONLY (sample)'));
+    await takeDownDiagram(sql, who, w.teacherV1, REASON);
+    const kids = await sql<{ id: string; username: string | null; display_name: string }[]>`
+      SELECT id, username, display_name FROM accounts WHERE id IN (${w.a}, ${w.b})`;
+    const [p] = await sql<{ email: string }[]>`SELECT email FROM accounts WHERE id = ${w.parent}`;
+    const seen = JSON.stringify([await listOversightChapters(sql, who), await readOversightChapter(sql, who, w.ch)]);
+    expect(seen).toContain('Teacher v1'); // released content is there
+    expect(seen).toContain(REASON); // and the takedown history
+    expect(seen).not.toContain('DRAFT ONLY'); // never a draft, of either author
+    for (const k of kids) {
+      expect(seen).not.toContain(k.id);
+      expect(seen).not.toContain(k.display_name);
+      if (k.username) expect(seen).not.toContain(k.username);
+    }
+    expect(seen).not.toContain(p!.email);
+    // The view has exactly these fields: nothing about lessons, files, pages or students beyond a count.
+    const view = (await readOversightChapter(sql, who, w.ch))!;
+    expect(Object.keys(view).sort()).toEqual(['bookTitle', 'chapterNumber', 'chapterTitle', 'versions']);
+    expect(Object.keys(view.versions[0]!).sort()).toEqual(
+      [
+        'authorName',
+        'authorRole',
+        'content',
+        'currentStudents',
+        'diagramId',
+        'history',
+        'publishedAt',
+        'status',
+        'takedown',
+        'version',
+      ].sort(),
+    );
+    const list = (await listOversightChapters(sql, who))!;
+    expect(Object.keys(list[0]!).sort()).toEqual(
+      [
+        'bookTitle',
+        'chapterId',
+        'chapterNumber',
+        'chapterTitle',
+        'ownerName',
+        'released',
+        'subject',
+        'takenDown',
+      ].sort(),
+    );
+    // The permission opens nothing else: this Admin holds no other admin permission.
+    expect((await sql`SELECT permissions FROM admin_permissions WHERE account_id = ${who}`)[0]!.permissions).toEqual([
+      'content_oversight',
+    ]);
+  });
+});
+
+// ============================================================================================
+// Takedown business behaviour (PO, 14 Nov 2026, 23:08 IST): version-level; restoration shows the
+// SAME version again and creates no publication history.
+describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)(
+  'RD-1 takedown is version-level; restoration recreates nothing',
+  () => {
+    it('one takedown hides the version from EVERY student who has it and from no other version; restoring re-shows the same rows', async () => {
+      const w = await world();
+      // The teacher's v1 goes to both children; then v2 goes to child a only (b keeps v1).
+      await activeLink(sql, { teacher: w.t, child: w.b, parent: w.parent, subjects: ['science'] });
+      expect(await publish(sql, w.t, w.ch)).toMatchObject({ ok: true }); // v1 -> b as well
+      const snapshot = async () =>
+        (
+          await sql<{ s: string }[]>`SELECT concat_ws(' # ',
+          (SELECT string_agg(to_jsonb(d)::text, ';' ORDER BY d.id)
+             FROM chapter_concept_diagrams d WHERE chapter_id = ${w.ch}),
+          (SELECT string_agg(to_jsonb(p)::text, ';' ORDER BY p.id) FROM concept_diagram_publications p WHERE p.chapter_id = ${w.ch}),
+          (SELECT string_agg(to_jsonb(n)::text, ';' ORDER BY to_jsonb(n)::text) FROM concept_nodes n
+             JOIN chapter_concept_diagrams d ON d.id = n.diagram_id WHERE d.chapter_id = ${w.ch}),
+          (SELECT string_agg(to_jsonb(x)::text, ';') FROM concept_diagram_series x WHERE x.chapter_id = ${w.ch})) AS s`
+        )[0]!.s;
+      const teacherVersions = async (child: string) =>
+        (await readChapter(sql, { id: child, role: 'student' }, w.view, w.ch))!.teachers.map((t) => t.version);
+      const before = await snapshot();
+      expect(await teacherVersions(w.a)).toEqual([1]);
+      expect(await teacherVersions(w.b)).toEqual([1]);
+
+      expect(await takeDownDiagram(sql, superadmin, w.teacherV1, REASON)).toEqual({ ok: true });
+      expect(await teacherVersions(w.a)).toEqual([]); // every student who had this version
+      expect(await teacherVersions(w.b)).toEqual([]);
+      for (const child of [w.a, w.b]) {
+        expect((await readChapter(sql, { id: child, role: 'student' }, w.view, w.ch))!.parent?.version).toBe(1); // other versions untouched
+      }
+      expect(await snapshot()).toBe(before); // every diagram, publication, concept and series row is byte-for-byte the same
+
+      expect(await restoreDiagram(sql, superadmin, w.teacherV1, RESTORE)).toEqual({ ok: true });
+      expect(await teacherVersions(w.a)).toEqual([1]); // the same version, for the same students
+      expect(await teacherVersions(w.b)).toEqual([1]);
+      expect(await snapshot()).toBe(before); // restoration wrote nothing but the takedown row: no new publication history
+      expect(
+        (await sql`SELECT count(*)::int AS n FROM concept_diagram_takedowns WHERE diagram_id = ${w.teacherV1}`)[0]!.n,
+      ).toBe(1);
+    });
+  },
+);

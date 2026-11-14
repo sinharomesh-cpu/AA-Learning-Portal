@@ -34,6 +34,8 @@ const m = vi.hoisted(() => ({
   setBookStatus: vi.fn(),
   takeDownDiagram: vi.fn(),
   restoreDiagram: vi.fn(),
+  auditOversightRefusal: vi.fn(),
+  signedOut: false,
 }));
 
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
@@ -44,14 +46,18 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/server/session', () => ({
   getRealSession: async () => ({ session: m.session }),
-  getViewer: async () => ({
-    id: m.session.accountId,
-    role: m.session.role,
-    status: 'active',
-    mfaPending: m.mfaPending,
-  }),
+  getViewer: async () =>
+    m.signedOut
+      ? null
+      : {
+          id: m.session.accountId,
+          role: m.session.role,
+          status: 'active',
+          mfaPending: m.mfaPending,
+        },
 }));
 vi.mock('@/server/demo', () => ({ isDemoMode: () => m.demo }));
+vi.mock('@/server/realAuth', () => ({ realAuthEnabled: () => true }));
 vi.mock('@/server/db/client', () => ({ db: () => ({}) }));
 vi.mock('@/server/bookFormTokens', async (orig) => ({
   ...(await orig<object>()),
@@ -70,6 +76,7 @@ vi.mock('@/server/conceptDiagramOversight', async (orig) => ({
   ...(await orig<object>()),
   takeDownDiagram: m.takeDownDiagram,
   restoreDiagram: m.restoreDiagram,
+  auditOversightRefusal: m.auditOversightRefusal,
 }));
 
 const {
@@ -117,6 +124,7 @@ beforeEach(() => {
   m.mfaPending = false;
   m.demo = false;
   m.installed = true;
+  m.signedOut = false;
 });
 
 describe('Q1: protected book changes fail closed without the revision table', () => {
@@ -270,24 +278,53 @@ describe('L-1 and L-2 messages', () => {
 describe('oversight actions', () => {
   const fd = () => form({ diagramId: DIAGRAM, chapterId: CHAPTER, reason: 'A sample reason for the record' });
   const DENIED = 'You may not do this. Nothing was changed.';
-  it.each(['parent', 'teacher', 'student'])('a %s is refused before the server function is called', async (role) => {
-    m.session = { ...m.session, role };
-    expect(await takeDownAction({}, fd())).toMatchObject({ error: DENIED });
-    expect(await restoreAction({}, fd())).toMatchObject({ error: DENIED });
-    expect(m.takeDownDiagram).not.toHaveBeenCalled();
-    expect(m.restoreDiagram).not.toHaveBeenCalled();
-  });
-  it('an admin who has not finished two-step sign-in is refused', async () => {
+  it.each(['parent', 'teacher', 'student'])(
+    'a %s is refused before the server function is called, and each attempt is recorded as denied',
+    async (role) => {
+      m.session = { ...m.session, role };
+      expect(await takeDownAction({}, fd())).toMatchObject({ error: DENIED });
+      expect(await restoreAction({}, fd())).toMatchObject({ error: DENIED });
+      expect(m.takeDownDiagram).not.toHaveBeenCalled();
+      expect(m.restoreDiagram).not.toHaveBeenCalled();
+      expect(m.auditOversightRefusal.mock.calls).toEqual([
+        [{}, 'CONCEPT_DIAGRAM_TAKEN_DOWN', ME, 'role', { diagramId: DIAGRAM }],
+        [{}, 'CONCEPT_DIAGRAM_RESTORED', ME, 'role', { diagramId: DIAGRAM }],
+      ]);
+    },
+  );
+  it('an admin who has not finished two-step sign-in is refused, and the attempt is recorded', async () => {
     m.session = { ...m.session, role: 'admin' };
     m.mfaPending = true;
     expect(await takeDownAction({}, fd())).toMatchObject({ error: DENIED });
     expect(m.takeDownDiagram).not.toHaveBeenCalled();
+    expect(m.auditOversightRefusal.mock.calls).toEqual([
+      [{}, 'CONCEPT_DIAGRAM_TAKEN_DOWN', ME, 'security_check', { diagramId: DIAGRAM }],
+    ]);
   });
-  it('demo mode: refused', async () => {
+  it('a signed-out submission is refused and recorded with no actor; a malformed version id is recorded as invalid', async () => {
+    m.signedOut = true;
+    expect(
+      await restoreAction({}, form({ diagramId: 'x; DROP', chapterId: CHAPTER, reason: 'whatever' })),
+    ).toMatchObject({
+      error: DENIED,
+    });
+    expect(m.restoreDiagram).not.toHaveBeenCalled();
+    expect(m.auditOversightRefusal.mock.calls).toEqual([
+      [{}, 'CONCEPT_DIAGRAM_RESTORED', null, 'signed_out', { diagramId: 'invalid' }],
+    ]);
+  });
+  it('sample-data mode: refused; there is no database there, so nothing can be changed or recorded', async () => {
     m.session = { ...m.session, role: 'superadmin' };
     m.demo = true;
     expect(await takeDownAction({}, fd())).toMatchObject({ error: DENIED });
     expect(m.takeDownDiagram).not.toHaveBeenCalled();
+    expect(m.auditOversightRefusal).not.toHaveBeenCalled();
+  });
+  it('an attempt that reaches the server function is audited there, not twice', async () => {
+    m.session = { ...m.session, role: 'superadmin' };
+    m.takeDownDiagram.mockResolvedValue({ ok: false, reason: 'already_down' });
+    await takeDownAction({}, fd());
+    expect(m.auditOversightRefusal).not.toHaveBeenCalled();
   });
   it('an admin reaches the server function, which decides (permission is checked there, in the database)', async () => {
     m.session = { ...m.session, role: 'admin' };

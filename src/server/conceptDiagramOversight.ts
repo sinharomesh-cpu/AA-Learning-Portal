@@ -19,8 +19,19 @@ import type { DiagramContent } from '@/lib/conceptDiagram';
  *   its publications and every earlier takedown stay as rows.
  * - Effect: while a version has an active takedown no reader sees it (conceptDiagrams.ts readers),
  *   and it cannot be shared with further students.
- * - Audit: every list, read, takedown and restoration, and every refused attempt, is written to the
- *   audit log. The reason text is kept on the takedown row (audit details are short by design).
+ * - Audit policy (PO direction 14 Nov 2026, 23:08 IST): EVERY submitted attempt ends in exactly one
+ *   audit row of the action's event type. The audit log has three outcomes, used like this:
+ *     success  the change was made. Written INSIDE the business transaction, so a change without
+ *              its audit row, or an audit row without its change, cannot exist.
+ *     denied   the actor may not do this at all (not signed in, wrong role, security check not
+ *              finished, no oversight permission, schema not installed). details.result says which.
+ *     failure  the actor may, but this attempt was refused or failed: details.result is one of
+ *              'reason' (missing or wrong length), 'not_found' (no such released version: unknown
+ *              id, malformed id, or a draft), 'already_down', 'not_down', or 'error' (the database
+ *              rejected the transaction; the error is then re-thrown).
+ *   denied and failure rows are written on the pool connection AFTER the business transaction has
+ *   ended, never inside it, so a rolled-back or rejected transaction cannot take them with it.
+ *   The reason text is kept on the takedown row, never in the audit details (short by design).
  */
 
 export const OVERSIGHT_PERMISSION = 'content_oversight';
@@ -48,11 +59,43 @@ export async function oversightPermissionInstalled(sql: Db): Promise<boolean> {
   return Boolean(r?.def.includes(`'${OVERSIGHT_PERMISSION}'`));
 }
 
-async function gate(sql: Sql, actorId: string, type: string, details: Record<string, string | number>, now: Date) {
+type Details = Record<string, string | number>;
+export type OversightEvent =
+  | 'CONCEPT_DIAGRAM_ADMIN_LIST'
+  | 'CONCEPT_DIAGRAM_ADMIN_READ'
+  | 'CONCEPT_DIAGRAM_TAKEN_DOWN'
+  | 'CONCEPT_DIAGRAM_RESTORED';
+export type DeniedResult = 'signed_out' | 'role' | 'security_check' | 'permission';
+export type FailureResult = 'reason' | 'not_found' | 'already_down' | 'not_down' | 'error';
+
+/**
+ * One audit row for an attempt that changed nothing. Always on the pool connection (its own
+ * statement, committed at once): never pass a transaction here.
+ */
+export async function auditOversightRefusal(
+  sql: Sql,
+  type: OversightEvent,
+  actorId: string | null,
+  result: DeniedResult | FailureResult,
+  details: Details = {},
+  now = new Date(),
+): Promise<void> {
+  const denied = result === 'signed_out' || result === 'role' || result === 'security_check' || result === 'permission';
+  await writeAudit(
+    sql,
+    {
+      type,
+      outcome: denied ? 'denied' : 'failure',
+      actorId: actorId && UUID.test(actorId) ? actorId : null,
+      details: { ...details, result },
+    },
+    now,
+  );
+}
+
+async function gate(sql: Sql, actorId: string, type: OversightEvent, details: Details, now: Date) {
   const ok = (await mayOversee(sql, actorId)) && (await conceptDiagramSchemaMatches(sql));
-  if (!ok) {
-    await writeAudit(sql, { type, outcome: 'denied', actorId: UUID.test(actorId) ? actorId : null, details }, now);
-  }
+  if (!ok) await auditOversightRefusal(sql, type, actorId, 'permission', details, now);
   return ok;
 }
 
@@ -124,10 +167,14 @@ export async function readOversightChapter(
 ): Promise<OversightChapterView | null> {
   const details = { chapterId: UUID.test(chapterId) ? chapterId : 'invalid' };
   if (!(await gate(sql, actorId, 'CONCEPT_DIAGRAM_ADMIN_READ', details, now))) return null;
-  if (!UUID.test(chapterId)) return null;
-  const [c] = await sql<Array<{ title: string; number: number; book: string }>>`
-    SELECT c.title, c.number, b.title AS book FROM book_chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ${chapterId}`;
-  if (!c) return null;
+  const [c] = UUID.test(chapterId)
+    ? await sql<Array<{ title: string; number: number; book: string }>>`
+        SELECT c.title, c.number, b.title AS book FROM book_chapters c JOIN books b ON b.id = c.book_id WHERE c.id = ${chapterId}`
+    : [];
+  if (!c) {
+    await auditOversightRefusal(sql, 'CONCEPT_DIAGRAM_ADMIN_READ', actorId, 'not_found', details, now);
+    return null;
+  }
   const rows = await sql<
     Array<{
       id: string;
@@ -212,6 +259,55 @@ const cleanReason = (r: unknown): string | null => {
  * Takes one released version out of every reader's view. Requires a reason. Deletes nothing.
  * The author is not told the reason here; they see that the version is under takedown.
  */
+/**
+ * Runs one takedown or restoration attempt so that it always ends in exactly one audit row: the
+ * success row inside the transaction (written by `change`), or a failure row written here, on the
+ * pool connection, after the transaction has ended or been rejected.
+ */
+async function attempt(
+  sql: Sql,
+  type: 'CONCEPT_DIAGRAM_TAKEN_DOWN' | 'CONCEPT_DIAGRAM_RESTORED',
+  actorId: string,
+  diagramId: string,
+  reason: unknown,
+  now: Date,
+  change: (tx: Db, text: string) => Promise<OversightResult>,
+): Promise<OversightResult> {
+  const details: Details = { diagramId: UUID.test(diagramId) ? diagramId : 'invalid' };
+  if (!(await gate(sql, actorId, type, details, now))) return { ok: false, reason: 'denied' };
+  const text = cleanReason(reason);
+  let result: OversightResult;
+  if (!UUID.test(diagramId)) result = { ok: false, reason: 'not_found' };
+  else if (!text) result = { ok: false, reason: 'reason' };
+  else {
+    try {
+      result = await sql.begin((tx) => change(tx, text));
+    } catch (e) {
+      // The database rejected the transaction (nothing was changed). The attempt is still recorded.
+      await auditOversightRefusal(sql, type, actorId, 'error', details, now);
+      throw e;
+    }
+  }
+  if (!result.ok && result.reason !== 'denied') {
+    const length = typeof reason === 'string' ? Math.min(reason.length, 100000) : 0;
+    await auditOversightRefusal(
+      sql,
+      type,
+      actorId,
+      result.reason,
+      result.reason === 'reason' ? { ...details, reasonLength: length } : details,
+      now,
+    );
+  }
+  return result;
+}
+
+/**
+ * Takes one released version out of every reader's view. Requires a reason. Deletes nothing.
+ * Version-level: it applies to the version itself, so to every student and adult who could read
+ * it, not to one student. The author is not told the reason here; they see that the version is
+ * under takedown.
+ */
 export async function takeDownDiagram(
   sql: Sql,
   actorId: string,
@@ -219,12 +315,7 @@ export async function takeDownDiagram(
   reason: unknown,
   now = new Date(),
 ): Promise<OversightResult> {
-  const details = { diagramId: UUID.test(diagramId) ? diagramId : 'invalid' };
-  if (!(await gate(sql, actorId, 'CONCEPT_DIAGRAM_TAKEN_DOWN', details, now))) return { ok: false, reason: 'denied' };
-  if (!UUID.test(diagramId)) return { ok: false, reason: 'not_found' };
-  const text = cleanReason(reason);
-  if (!text) return { ok: false, reason: 'reason' };
-  return sql.begin(async (tx): Promise<OversightResult> => {
+  return attempt(sql, 'CONCEPT_DIAGRAM_TAKEN_DOWN', actorId, diagramId, reason, now, async (tx, text) => {
     const [d] = await tx<
       Array<{ chapter_id: string; author_id: string; author_role: string; version: number; status: string }>
     >`
@@ -243,7 +334,7 @@ export async function takeDownDiagram(
         outcome: 'success',
         actorId,
         subjectId: d.author_id,
-        details: { chapterId: d.chapter_id, version: d.version, role: d.author_role, takedownId: t!.id },
+        details: { diagramId, chapterId: d.chapter_id, version: d.version, role: d.author_role, takedownId: t!.id },
       },
       now,
     );
@@ -251,7 +342,11 @@ export async function takeDownDiagram(
   });
 }
 
-/** Restores a version that is under takedown. Requires a reason. The takedown row is kept. */
+/**
+ * Restores a version that is under takedown. Requires a reason. The takedown row is kept and
+ * completed; nothing else is written: no diagram, publication or series row is created or changed,
+ * so the same version, with its original publication history, is readable again.
+ */
 export async function restoreDiagram(
   sql: Sql,
   actorId: string,
@@ -259,15 +354,12 @@ export async function restoreDiagram(
   reason: unknown,
   now = new Date(),
 ): Promise<OversightResult> {
-  const details = { diagramId: UUID.test(diagramId) ? diagramId : 'invalid' };
-  if (!(await gate(sql, actorId, 'CONCEPT_DIAGRAM_RESTORED', details, now))) return { ok: false, reason: 'denied' };
-  if (!UUID.test(diagramId)) return { ok: false, reason: 'not_found' };
-  const text = cleanReason(reason);
-  if (!text) return { ok: false, reason: 'reason' };
-  return sql.begin(async (tx): Promise<OversightResult> => {
-    const [d] = await tx<Array<{ chapter_id: string; author_id: string; author_role: string; version: number }>>`
-      SELECT chapter_id, author_id, author_role, version FROM chapter_concept_diagrams WHERE id = ${diagramId} FOR UPDATE`;
-    if (!d) return { ok: false, reason: 'not_found' };
+  return attempt(sql, 'CONCEPT_DIAGRAM_RESTORED', actorId, diagramId, reason, now, async (tx, text) => {
+    const [d] = await tx<
+      Array<{ chapter_id: string; author_id: string; author_role: string; version: number; status: string }>
+    >`
+      SELECT chapter_id, author_id, author_role, version, status FROM chapter_concept_diagrams WHERE id = ${diagramId} FOR UPDATE`;
+    if (!d || d.status === 'draft') return { ok: false, reason: 'not_found' };
     const [t] = await tx<Array<{ id: string }>>`
       UPDATE concept_diagram_takedowns SET restored_by = ${actorId}, restore_reason = ${text}, restored_at = ${now}
       WHERE diagram_id = ${diagramId} AND restored_at IS NULL RETURNING id`;
@@ -279,7 +371,7 @@ export async function restoreDiagram(
         outcome: 'success',
         actorId,
         subjectId: d.author_id,
-        details: { chapterId: d.chapter_id, version: d.version, role: d.author_role, takedownId: t.id },
+        details: { diagramId, chapterId: d.chapter_id, version: d.version, role: d.author_role, takedownId: t.id },
       },
       now,
     );

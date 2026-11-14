@@ -113,12 +113,31 @@ function PermissionBoxes({
   );
 }
 
-const NEVER = (
-  <p className="rounded-[16px] border border-error-border bg-error-container px-4 py-3 text-sm leading-[21px] text-on-error-container">
-    <strong>No admin can ever:</strong> sign in as another person, see children&apos;s lessons or books, reset a
-    child&apos;s password, or manage other admins. Only you, the Super Admin, can add admins or change what they manage.
-  </p>
-);
+/**
+ * The Super Admin's reminder of what an Admin can never do. RD-1 (PO, 14 Nov 2026): where the
+ * "Concept diagram oversight" permission can be stored, the one exception is stated in full, so
+ * the promise and the permission no longer contradict each other.
+ */
+function Never({ oversight }: { oversight: boolean }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-[16px] border border-error-border bg-error-container px-4 py-3 text-sm leading-[21px] text-on-error-container">
+      <p className="m-0">
+        <strong>No admin can ever:</strong> sign in as another person, see children&apos;s lessons or books, reset a
+        child&apos;s password, or manage other admins. Only you, the Super Admin, can add admins or change what they
+        manage.
+      </p>
+      {oversight ? (
+        <p className="m-0" data-testid="oversight-exception">
+          <strong>One exception, only if you tick it:</strong> an admin you give &ldquo;Concept diagram oversight&rdquo;
+          can read <em>published</em> concept diagrams written by parents and teachers, see when and why one was taken
+          down or restored, and take one down or restore it with a reason. Every such action is recorded. They still
+          cannot read a draft, a lesson, a book&apos;s pages or any child&apos;s personal record, and they cannot edit
+          or delete a diagram. Admins without this tick cannot read concept diagrams at all.
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 export function AddAdminForm({ oversight = false }: { oversight?: boolean }) {
   const [state, action, pending] = useActionState<AdminFormState, FormData>(createAdminAction, {});
@@ -130,7 +149,7 @@ export function AddAdminForm({ oversight = false }: { oversight?: boolean }) {
       <TextField label="Name" name="name" defaultValue={v.name as string} error={e.name} required />
       <TextField label="Email" name="email" type="email" defaultValue={v.email as string} error={e.email} required />
       <PermissionBoxes checked={(v.permissions as string[]) ?? []} error={e.permissions} oversight={oversight} />
-      {NEVER}
+      <Never oversight={oversight} />
       <Button type="submit" inactive={pending} className="self-start">
         Send invitation
       </Button>

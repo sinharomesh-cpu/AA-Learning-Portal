@@ -24,6 +24,11 @@ export async function freshDatabase(prefix: string, extraSql: string[] = []) {
   const url = u.toString();
   const sql: Pg = postgres(url, { max: 4, onnotice: () => {} });
   await migrate(sql);
+  // Coexistence rehearsal only (never set in CI): other teams' not-yet-numbered SQL, such as TL-5
+  // 0035 and the TL-4 draft, installed into every throw-away database before the files under test.
+  for (const f of (process.env.AA_TEST_COEXIST_SQL ?? '').split(',').filter(Boolean)) {
+    await sql.unsafe(await readFile(f, 'utf8'));
+  }
   for (const f of extraSql) await sql.unsafe(await readFile(f, 'utf8'));
   const drop = async () => {
     await sql.end();

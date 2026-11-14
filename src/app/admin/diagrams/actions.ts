@@ -1,9 +1,15 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { restoreDiagram, takeDownDiagram, type OversightResult } from '@/server/conceptDiagramOversight';
+import {
+  auditOversightRefusal,
+  restoreDiagram,
+  takeDownDiagram,
+  type OversightResult,
+} from '@/server/conceptDiagramOversight';
 import { db } from '@/server/db/client';
 import { isDemoMode } from '@/server/demo';
+import { realAuthEnabled } from '@/server/realAuth';
 import { getViewer } from '@/server/session';
 
 /**
@@ -17,6 +23,8 @@ export interface OversightFormState {
   at?: number;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const TEXT: Record<Exclude<OversightResult, { ok: true }>['reason'], string> = {
   denied: 'You may not do this. Nothing was changed.',
   not_found: 'This version could not be found. Nothing was changed.',
@@ -26,13 +34,30 @@ const TEXT: Record<Exclude<OversightResult, { ok: true }>['reason'], string> = {
 };
 
 async function run(fd: FormData, what: 'down' | 'restore'): Promise<OversightFormState> {
-  if (isDemoMode()) return { error: TEXT.denied, at: Date.now() };
+  // The sample-data mode (and a deployment with sign-in switched off) has no database and no
+  // accounts: nothing to change and nowhere to record.
+  if (isDemoMode() || !realAuthEnabled()) return { error: TEXT.denied, at: Date.now() };
   const viewer = await getViewer();
-  if (!viewer || viewer.mfaPending || (viewer.role !== 'superadmin' && viewer.role !== 'admin')) {
-    return { error: TEXT.denied, at: Date.now() };
-  }
   const diagramId = String(fd.get('diagramId') ?? '');
   const chapterId = String(fd.get('chapterId') ?? '');
+  // Refused here, before the server function: still one audit row per submitted attempt.
+  const early = !viewer
+    ? 'signed_out'
+    : viewer.role !== 'superadmin' && viewer.role !== 'admin'
+      ? 'role'
+      : viewer.mfaPending
+        ? 'security_check'
+        : null;
+  if (early || !viewer) {
+    await auditOversightRefusal(
+      db(),
+      what === 'down' ? 'CONCEPT_DIAGRAM_TAKEN_DOWN' : 'CONCEPT_DIAGRAM_RESTORED',
+      viewer?.id ?? null,
+      early ?? 'signed_out',
+      { diagramId: UUID.test(diagramId) ? diagramId : 'invalid' },
+    );
+    return { error: TEXT.denied, at: Date.now() };
+  }
   const reason = fd.get('reason');
   const r =
     what === 'down'
