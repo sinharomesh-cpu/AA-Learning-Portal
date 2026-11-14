@@ -38,8 +38,8 @@ import {
  *     different order by the two statements; whether that happens depends on the query plan.
  * Every interleaving below asserts its lock states (pg_locks waits, pg_blocking_pids, NOWAIT probes).
  * Rev 4 test (restored from the Rev 4 bundle, 13 Nov 2026), adapted to the NEW LOCAL IMPLEMENTATION's
- * result shapes ('not_owner' -> 'not_found') and the v7 candidate.
- * Needs AA_RD1_DUAL_AUTHOR_SQL=<v7 candidate sql>,<D1 config>; skipped otherwise. Synthetic data only.
+ * result shapes ('not_owner' -> 'not_found') and the v8 candidate.
+ * Needs AA_RD1_DUAL_AUTHOR_SQL=<v8 candidate sql>,<D1 config>; skipped otherwise. Synthetic data only.
  */
 const FILES = RD1_DUAL_AUTHOR_SQL;
 

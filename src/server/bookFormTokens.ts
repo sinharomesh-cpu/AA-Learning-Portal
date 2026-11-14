@@ -17,10 +17,10 @@ import type { Db } from './db/client';
  *    under the per-book lock, so it only moves forward: A -> B -> A leaves a higher revision, and a
  *    form rendered at A is stale.
  *
- * book_revisions comes from the local SQL candidate rd1_book_revisions.CANDIDATE.sql (not an
- * approved migration). Without that table the revision cannot be checked: tokens still have to be
- * present and valid, and the revision part is skipped (open question for the PO; see the evidence
- * pack). Synthetic secrets only in tests.
+ * book_revisions comes from the candidate rd1_book_revisions.CANDIDATE.sql (not yet an approved
+ * migration). Q1 (PO direction 14 Nov 2026): WITHOUT that table every protected book change FAILS
+ * CLOSED: the action layer refuses a token that carries no revision, and the transaction refuses
+ * any form when no revision can be read. Synthetic secrets only in tests.
  */
 
 export const STALE_FORM_MESSAGE =
@@ -33,6 +33,9 @@ export const BOOK_FORM_KINDS = [
   'chapters',
   'chapter_edit',
   'chapter_archive',
+  // Q2 (PO direction 14 Nov 2026): the continuation token of the add-chapters upload flow. Each
+  // step that changes the book checks the token and hands back a new one for the revision it made.
+  'upload',
 ] as const;
 export type BookFormKind = (typeof BOOK_FORM_KINDS)[number];
 
@@ -107,4 +110,12 @@ export function readBookFormToken(
   if (!Number.isSafeInteger(at) || at > now.getTime() + 60_000 || now.getTime() - at > BOOK_FORM_TOKEN_TTL_MS)
     return { ok: false };
   return { ok: true, revision: revision === 'none' ? null : revision };
+}
+
+export const BOOK_CHANGES_UNAVAILABLE = 'Book changes are not available right now. Nothing was changed.';
+
+/** True when the revision table is installed (protected book changes are possible at all). */
+export async function bookRevisionsInstalled(sql: Db): Promise<boolean> {
+  const [t] = await sql<Array<{ ok: boolean }>>`SELECT to_regclass('public.book_revisions') IS NOT NULL AS ok`;
+  return t?.ok === true;
 }

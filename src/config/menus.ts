@@ -97,3 +97,10 @@ export const TEACHER_DIAGRAMS_ITEM = {
   label: 'Concept diagrams',
   icon: 'history_edu',
 } as const;
+
+/**
+ * RD-1 concept diagram oversight (Admin area). NOT part of ADMIN_MENU: added by the admin layout
+ * only where the concept-diagram schema is installed, for the Super Admin or an Admin holding the
+ * 'content_oversight' permission.
+ */
+export const ADMIN_DIAGRAMS_ITEM = { href: '/admin/diagrams', label: 'Concept diagrams', icon: 'history_edu' } as const;

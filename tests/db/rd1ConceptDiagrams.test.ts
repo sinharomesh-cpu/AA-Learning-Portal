@@ -13,7 +13,6 @@ import {
   saveDraft,
   startDraft,
   teacherAuthorableChapters,
-  adminReadChapterDiagrams,
 } from '@/server/conceptDiagrams';
 import { observeSchema, schemaDifferences } from '@/server/conceptDiagramSchema';
 import type { DiagramContent } from '@/lib/conceptDiagram';
@@ -21,8 +20,8 @@ import { activeLink, createAdult, createChild } from './helpers';
 import { freshDatabase, type Pg } from './concurrency';
 
 /**
- * RD-1 dual author: server module against the LOCAL SQL candidate v7 (NEW LOCAL IMPLEMENTATION).
- * AA_RD1_DUAL_AUTHOR_SQL=<v7 sql>,<D1 config>. Synthetic identities only; throw-away database.
+ * RD-1 dual author: server module against the LOCAL SQL candidate v8 (NEW LOCAL IMPLEMENTATION).
+ * AA_RD1_DUAL_AUTHOR_SQL=<v8 sql>,<D1 config>. Synthetic identities only; throw-away database.
  * Acceptance-matrix ids in brackets.
  */
 const FILES = RD1_DUAL_AUTHOR_SQL;
@@ -99,7 +98,7 @@ async function world() {
   return { parent, a, b, book: bk!.id, ch: c1!.id, incomplete: c2!.id, tA, tB, bookView: book };
 }
 
-describe.skipIf(FILES.length === 0)('RD-1 dual author server (candidate v7)', () => {
+describe.skipIf(FILES.length === 0)('RD-1 dual author server (candidate v8)', () => {
   it('[AC-18 baseline] readiness: the installed candidate matches the expected fingerprints; D1 limits read from the DB', async () => {
     expect(schemaDifferences(await observeSchema(sql))).toEqual([]);
     expect(await conceptDiagramLimits(sql)).toEqual({ maxNodes: 40, maxLinks: 40 });
@@ -279,23 +278,6 @@ describe.skipIf(FILES.length === 0)('RD-1 dual author server (candidate v7)', ()
     );
     const pv = await getAuthorView(sql, w.parent, w.ch);
     expect(pv.ok && pv.value.draft?.content.nodes[0]!.title).toBe('Parent draft');
-  });
-
-  it('[AC-32] admin oversight: audited read of released versions only; non-admins refused and audited', async () => {
-    const w = await world();
-    await startDraft(sql, w.parent, w.ch);
-    await saveDraft(sql, w.parent, w.ch, content('Parent v1'));
-    await publish(sql, w.parent, w.ch);
-    await startDraft(sql, w.tA, w.ch);
-    await saveDraft(sql, w.tA, w.ch, content('Teacher draft only'));
-    const admin = await createAdult(sql, 'superadmin');
-    const r = await adminReadChapterDiagrams(sql, admin, w.ch);
-    expect(r!.map((v) => [v.authorRole, v.version, v.status])).toEqual([['parent', 1, 'published']]);
-    expect(JSON.stringify(r)).not.toContain('Teacher draft only');
-    expect(await adminReadChapterDiagrams(sql, w.tA, w.ch)).toBeNull();
-    const audit = await sql`SELECT outcome FROM audit_events WHERE event_type = 'CONCEPT_DIAGRAM_ADMIN_READ'
-                            AND details->>'chapterId' = ${w.ch} ORDER BY occurred_at, id`;
-    expect(audit.map((x) => x.outcome)).toEqual(['success', 'denied']);
   });
 });
 

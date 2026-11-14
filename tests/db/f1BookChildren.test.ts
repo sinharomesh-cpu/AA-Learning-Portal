@@ -26,7 +26,7 @@ import {
  *
  * GENUINE multi-session tests on a throw-away local database, synthetic data. Every wait is on an
  * observed lock state (concurrency.ts), never a fixed delay. Teacher authoring needs the dual-author
- * proposal: AA_RD1_DUAL_AUTHOR_SQL=<v7 candidate sql>,<D1 config>; the teacher scenarios are skipped without it
+ * proposal: AA_RD1_DUAL_AUTHOR_SQL=<v8 candidate sql>,<D1 config>; the teacher scenarios are skipped without it
  * (the parent-vs-parent and sequential tests need no proposal SQL).
  *
  * How a parent's save is held open without changing the application: session Z takes

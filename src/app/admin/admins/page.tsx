@@ -7,6 +7,7 @@ import { StatusChip } from '@/components/StatusChip';
 import { AccessDenied } from '@/components/states/AccessDenied';
 import { NotReadyYet } from '@/components/states/NotReadyYet';
 import { listAdmins, PERMISSION_LABEL } from '@/server/admin';
+import { oversightPermissionInstalled } from '@/server/conceptDiagramOversight';
 import { requireAdmin } from '@/server/authz';
 import { db } from '@/server/db/client';
 import { isDemoMode } from '@/server/demo';
@@ -30,6 +31,7 @@ export default async function AdminsPage() {
     );
   }
   const admins = (await listAdmins(db(), access.viewer.id)) ?? [];
+  const oversight = await oversightPermissionInstalled(db());
   return (
     <div className="mx-auto flex max-w-[1180px] flex-col gap-6">
       <h1 className="text-headline-lg-mobile lg:text-headline-lg">Admins</h1>
@@ -56,7 +58,7 @@ export default async function AdminsPage() {
                     {a.status !== 'active' ? 'Turned off' : a.invited ? 'Invited' : 'Active'}
                   </StatusChip>
                 </div>
-                <AdminRowForm admin={a} />
+                <AdminRowForm admin={a} oversight={oversight} />
               </li>
             ))}
           </ul>
@@ -67,7 +69,7 @@ export default async function AdminsPage() {
       <section aria-labelledby="add-admin" className={cx(SHELL, 'max-w-[640px]')}>
         <PanelHead id="add-admin" title="Add an admin" />
         <div className="px-5 py-5 sm:px-6">
-          <AddAdminForm />
+          <AddAdminForm oversight={oversight} />
         </div>
       </section>
     </div>

@@ -1,3 +1,4 @@
+import { OVERSIGHT_PERMISSION, oversightPermissionInstalled } from './conceptDiagramOversight';
 import 'server-only';
 import { looksLikeEmail, maskEmail, normaliseEmail } from './auth/accounts';
 import { writeAudit } from './auth/audit';
@@ -21,12 +22,18 @@ import { withConflictRetry } from './db/conflictRetry';
  * Every change is written to the audit log.
  */
 export const ADMIN_PERMISSIONS = ['accounts', 'teacher_approvals', 'audit_log'] as const;
-export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number];
+/**
+ * RD-1 (PO direction 14 Nov 2026, Q4a): oversight of concept diagrams is its own explicit permission.
+ * It is NOT in ADMIN_PERMISSIONS: it can be ticked only where the database accepts it (its candidate
+ * SQL is installed, see oversightPermissionInstalled), so nothing changes on a database without it.
+ */
+export type AdminPermission = (typeof ADMIN_PERMISSIONS)[number] | typeof OVERSIGHT_PERMISSION;
 
 export const PERMISSION_LABEL: Record<AdminPermission, string> = {
   accounts: 'Accounts',
   teacher_approvals: 'Teacher approvals',
   audit_log: 'Audit log',
+  content_oversight: 'Concept diagram oversight',
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -63,8 +70,10 @@ export async function mayAct(sql: Db, actorId: string, permission: AdminPermissi
   return (await adminPermissions(sql, actorId)).includes(permission);
 }
 
-function cleanPermissions(input: string[]): AdminPermission[] {
-  return ADMIN_PERMISSIONS.filter((p) => input.includes(p));
+async function cleanPermissions(sql: Db, input: string[]): Promise<AdminPermission[]> {
+  const out: AdminPermission[] = ADMIN_PERMISSIONS.filter((p) => input.includes(p));
+  if (input.includes(OVERSIGHT_PERMISSION) && (await oversightPermissionInstalled(sql))) out.push(OVERSIGHT_PERMISSION);
+  return out;
 }
 
 // ------------------------------------------------------------------ Admins (board 66)
@@ -110,7 +119,7 @@ export async function createAdmin(
   if (!(await mayAct(sql, actorId, 'superadmin'))) return DENIED;
   const name = cleanName(input.name);
   const email = normaliseEmail(input.email);
-  const permissions = cleanPermissions(input.permissions);
+  const permissions = await cleanPermissions(sql, input.permissions);
   if (name.length < 1 || name.length > 80) return { ok: false, reason: 'invalid_name' };
   if (!looksLikeEmail(email)) return { ok: false, reason: 'invalid_email' };
   if (permissions.length === 0) return { ok: false, reason: 'no_permissions' };
@@ -148,7 +157,7 @@ export async function updateAdmin(
 ): Promise<{ ok: true } | { ok: false; reason: 'no_permissions' } | Denied | NotFound> {
   if (!(await mayAct(sql, actorId, 'superadmin'))) return DENIED;
   if (!UUID.test(adminId)) return NOT_FOUND;
-  const permissions = cleanPermissions(input.permissions);
+  const permissions = await cleanPermissions(sql, input.permissions);
   if (input.active && permissions.length === 0) return { ok: false, reason: 'no_permissions' };
   return sql.begin(async (tx) => {
     const [admin] = await tx<Array<{ status: string }>>`

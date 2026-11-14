@@ -81,6 +81,15 @@ export function AuthorDiagram({
               : `Published version ${published.version}`}
           </h3>
           <p className="m-0 text-[15px] text-on-surface-variant">Published {date(published.publishedAt)}.</p>
+          {published.takenDown ? (
+            <p
+              role="note"
+              className="m-0 rounded-[16px] border border-error-border bg-error-container px-4 py-3 text-[15px] text-on-error-container"
+            >
+              AA Pro has taken this version down. Readers cannot see it at the moment. You can start a new version and
+              publish that instead.
+            </p>
+          ) : null}
           <ConceptDiagramView
             content={published.content}
             idPrefix="author-published"

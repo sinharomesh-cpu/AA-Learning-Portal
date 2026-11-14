@@ -1,13 +1,9 @@
--- LOCAL CANDIDATE v7 rollback (13 Nov 2026): v6 rollback plus the [V7] guard trigger on book_chapters.
--- NOT APPROVED. Same single-statement structure and D3 guard.
--- PROPOSED REVISION v6: RD-1 DUAL AUTHOR (per-student publications). NOT APPROVED. Rollback for
--- rd1a_concept_diagrams.PROPOSED_v6.sql (and the separate D1 limits configuration, if applied).
--- Local proposal only: not on any branch, not applied, no number. D3 (refuse once diagram data
--- exists) is still PROPOSED, not approved: after first use, the recovery path is a reviewed
--- forward fix.
--- [V6] Unchanged from v5 except these header lines (no object added or removed).
--- [V5] Same single-statement structure as v4 (accepted in direction by the BA, 10 Nov 2026); only
--- the object list changed: + chapter_concept_diagrams_after_release, - concept_diagram_may_author.
+-- LOCAL CANDIDATE v8 rollback (14 Nov 2026) for rd1a_concept_diagrams.CANDIDATE_v8.sql (and the
+-- separate D1 limits configuration, if applied). NOT A MIGRATION; needs Product Owner approval.
+-- D3 (ACCEPTED PO decision): the rollback refuses, changing nothing, once any diagram, series,
+-- publication or takedown row exists; after first use the recovery path is a reviewed forward fix.
+-- [V8] + the takedown table, trigger and functions; header corrected (D3 was described as proposed).
+-- [V7] + the guard trigger on book_chapters. [V5] + after_release, - may_author.
 --
 -- [V4] BA review of Rev 3 (9 Nov 2026, §5): compatibility with the project's own tooling.
 -- The project never runs SQL by hand: a rollback is approved, copied into db/migrations under the
@@ -34,11 +30,11 @@ DO $rd1a_rollback$
 DECLARE
   stmt text;
 BEGIN
-  LOCK TABLE concept_diagram_series, chapter_concept_diagrams, concept_nodes, concept_links, concept_diagram_publications
-    IN ACCESS EXCLUSIVE MODE;
+  LOCK TABLE concept_diagram_series, chapter_concept_diagrams, concept_nodes, concept_links, concept_diagram_publications,
+    concept_diagram_takedowns IN ACCESS EXCLUSIVE MODE;
 
   IF EXISTS (SELECT 1 FROM chapter_concept_diagrams) OR EXISTS (SELECT 1 FROM concept_diagram_publications)
-     OR EXISTS (SELECT 1 FROM concept_diagram_series) THEN
+     OR EXISTS (SELECT 1 FROM concept_diagram_series) OR EXISTS (SELECT 1 FROM concept_diagram_takedowns) THEN
     RAISE EXCEPTION 'concept diagrams exist (parent or teacher): rollback refused, nothing changed; use a forward fix'
       USING ERRCODE = 'check_violation';
   END IF;
@@ -46,6 +42,10 @@ BEGIN
   -- Every DROP is a quoted string executed from this one statement: cut into pieces by a naive
   -- statement splitter, no piece of this block is a runnable statement on its own. [V4]
   FOREACH stmt IN ARRAY ARRAY[
+    'DROP TRIGGER concept_diagram_takedowns_before_write ON concept_diagram_takedowns',  -- [V8]
+    'DROP FUNCTION concept_diagram_takedowns_before_write()',  -- [V8]
+    'DROP FUNCTION concept_diagram_oversight_actor(uuid)',  -- [V8]
+    'DROP TABLE concept_diagram_takedowns',  -- [V8]
     'DROP TRIGGER book_chapters_keep_teacher_diagrams ON book_chapters',  -- [V7]
     'DROP FUNCTION book_chapters_keep_teacher_diagrams()',  -- [V7]
     'DROP FUNCTION concept_diagram_publish_to_students(uuid, uuid, uuid[])',

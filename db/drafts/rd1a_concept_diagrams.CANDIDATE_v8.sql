@@ -1,25 +1,32 @@
--- LOCAL CANDIDATE v7 (13 Nov 2026, NEW LOCAL IMPLEMENTATION): v6 (SHA-256 baf28db9...) plus the
--- [V7] changes below, for the accepted PO decisions. NOT APPROVED; local disposable databases only;
--- no migration number; not in db/migrations.
---  [V7] D2 (accepted): version numbers are NEVER reused, even after a draft is discarded. v6
---       numbered a new draft max(version)+1, so discarding the newest draft freed its number. The
---       series row now keeps last_version, the highest number ever given out; a new version takes
---       last_version + 1 under the series lock, and last_version only ever increases.
---  [V7] Privacy/retention (accepted): deleting a chapter (and so a book or a parent's account,
---       which cascade to chapters) is refused while TEACHER-authored diagrams exist for it, so a
---       parent-side deletion can never silently destroy teacher work or students' publication
---       history. A parent's own diagrams still go with their chapter, as in v6.
+-- LOCAL CANDIDATE v8 (14 Nov 2026): RD-1 Concept Diagram, DUAL AUTHOR (Parent and Teacher) with
+-- per-student publication history and controlled takedown. NOT A MIGRATION: no number, not in
+-- db/migrations, applied only to throw-away local databases by tests. The exact text and checksum
+-- need Product Owner approval before it is numbered.
 --
--- PROPOSED REVISION v6: RD-1 DUAL AUTHOR with PER-STUDENT PUBLICATION HISTORY (PO GO 9 Nov 2026;
--- PO decision 9 Nov 2026 "Shared Teacher Content with Per-Student Publication History"; BA reviews
--- of 9 Nov 2026, 20:48 and 22:02 IST, and of Rev 3, 23:36 IST, of v4, 10 Nov 15:56 IST, and of v5, 10 Nov 17:50 IST). NOT APPROVED. A proposal for BA
--- review of changes to db/drafts/rd1a_concept_diagrams.sql; not on any branch, not applied, no
--- number. Supersedes v5, v4, v3, v2 (not approved) and v1 (withdrawn). Changes marked [DUAL AUTHOR];
--- v2 [V2]; v3 [V3]; v4 [V4]; v5 [V5]; v6 [V6].
--- Rollback: rd1a_concept_diagrams_rollback.PROPOSED_v6.sql.
--- PROPOSED CONFIGURATION, NOT PART OF THIS BASELINE: the D1 size limits (40 concepts / 40 links,
--- open PO decision) are in rd1a_concept_diagram_limits.PROPOSED_CONFIG.sql. Without that file,
--- nothing can be published (the publish checks refuse: "size limits are not configured").
+-- Product Owner decisions this file implements (all ACCEPTED; recorded in the RD-1 Final
+-- Implementation Brief, 13 Nov 2026, and the PO direction of 14 Nov 2026):
+--  D1  Size limits of 40 concepts and 40 links, as configuration that can change without touching
+--      this file: rd1a_concept_diagram_limits.CANDIDATE.sql. Option A: without that configuration
+--      published diagrams stay readable, and creating, editing and publishing are refused.
+--  D2  Version numbers are never reused, even after a draft is discarded ([V7]).
+--  D3  The rollback refuses, changing nothing, once any diagram, series, publication or takedown
+--      row exists: rd1a_concept_diagrams_rollback.CANDIDATE_v8.sql.
+--  M3  One shared teacher series per chapter with per-student publication rows; publishing to one
+--      student never supersedes another student's publication.
+--  A draft whose author loses authorisation is KEPT and hidden; it resumes only when the author is
+--      authorised again ([V3]).
+--  No uncontrolled cascade: a chapter cannot be deleted while a teacher has diagrams for it ([V7]).
+--  Takedown ([V8]): an authorised Admin or the Super Admin can take a released version out of
+--      readers' view, with a reason, and restore it, with a reason. Nothing is deleted; every
+--      takedown and restoration is kept as a row.
+--
+-- Changes by revision (history; the text below is the current rule):
+--  [V8] 14 Nov 2026: + concept_diagram_takedowns and its trigger; a version under takedown cannot
+--       be published to further students; header and comments corrected (D1 and D3 were described
+--       as open or proposed; they are accepted). concept_diagram_problem's message for missing
+--       limits no longer says "pending PO decision".
+--  [V7] 13 Nov 2026: D2 (series.last_version); chapter-delete guard for teacher diagrams.
+--  [V2]-[V6] 9-10 Nov 2026: BA review corrections, kept below as review history.
 --
 -- [V6] Correction for the BA review of v5 (10 Nov 2026): concept_diagram_new_draft() chose the
 --     version to copy BEFORE taking the series lock, so a release committing in between was missed
@@ -63,7 +70,7 @@
 --     has committed. History already published is never touched.
 --  P1 parent archived content: the authorisation check's parent branch now requires the book
 --     AND the chapter not to be archived, as the application's ownedChapter() does.
---  D1 limits: moved to a separate proposed-configuration file (above); fail-closed without it.
+--  D1 limits: in a separate configuration file (see the header); fail-closed without it.
 --
 -- [V3] Corrections for the BA review of Rev 2:
 --  P1 publication integrity: a publication can be written only for the series' LATEST released
@@ -306,10 +313,9 @@ CREATE TABLE concept_links (
   UNIQUE (diagram_id, from_key, to_key)
 );
 
--- [PROPOSED] Size limits that keep a diagram readable on a phone.
--- [V4] concept_diagram_limits() (D1, open PO decision) is NOT defined here: see
--- rd1a_concept_diagram_limits.PROPOSED_CONFIG.sql. concept_diagram_problem refuses to publish
--- while it is missing (fail-closed).
+-- Size limits that keep a diagram readable on a phone (D1, accepted: 40 concepts, 40 links).
+-- [V4] concept_diagram_limits() is NOT defined here: see rd1a_concept_diagram_limits.CANDIDATE.sql.
+-- concept_diagram_problem refuses to publish while it is missing (fail-closed, D1 Option A).
 
 -- ---------------------------------------------------------------- diagrams
 CREATE FUNCTION chapter_concept_diagrams_before_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -323,7 +329,8 @@ BEGIN
       RAISE EXCEPTION 'a published concept diagram is kept as history' USING ERRCODE = 'check_violation';
     END IF;
     -- [V3] A draft is thrown away only while its author may still author the chapter; otherwise it
-    -- is kept (orphaned-draft retention is an open PO decision). Removing the chapter still removes it.
+    -- is kept and hidden, and resumes if the author is authorised again (accepted PO decision).
+    -- Removing the chapter still removes it.
     IF OLD.status = 'draft' AND EXISTS (SELECT 1 FROM book_chapters WHERE id = OLD.chapter_id)
        AND NOT concept_diagram_author_lock(OLD.author_id, OLD.author_role, OLD.chapter_id) THEN  -- [V5] locking
       RAISE EXCEPTION 'the author can no longer change this concept diagram; the draft is kept'
@@ -425,9 +432,9 @@ DECLARE
   reached int;
   lim record;
 BEGIN
-  -- [V4] D1 limits are a separate, proposed configuration: refuse to publish without them.
+  -- [V4] D1 limits are separate configuration: refuse to publish without them (D1 Option A).
   IF to_regprocedure('concept_diagram_limits()') IS NULL THEN
-    RETURN 'size limits are not configured (D1, pending PO decision)';
+    RETURN 'size limits are not configured (D1)';
   END IF;
   SELECT * INTO lim FROM concept_diagram_limits();
   SELECT count(*) INTO n FROM concept_nodes WHERE diagram_id = p_diagram;
@@ -551,6 +558,12 @@ BEGIN
     IF NEW.published_by IS DISTINCT FROM d.author_id THEN
       RAISE EXCEPTION 'a teacher publishes only their own version, only to a student they are authorised for now'
         USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    -- [V8] A version under takedown is not published to anyone else. The version row is locked
+    -- (shared) first; a takedown locks the same row exclusively, so the two are serialised.
+    PERFORM 1 FROM chapter_concept_diagrams WHERE id = NEW.diagram_id FOR SHARE;
+    IF EXISTS (SELECT 1 FROM concept_diagram_takedowns WHERE diagram_id = NEW.diagram_id AND restored_at IS NULL) THEN
+      RAISE EXCEPTION 'this version has been taken down and cannot be published' USING ERRCODE = 'check_violation';
     END IF;
     -- [V4] The series lock (shared: publications of the same version do not wait for each other; a
     -- release waits for them, and they wait for a release), THEN the latest-version rule on the
@@ -697,7 +710,7 @@ END $$;
 -- ---------------------------------------------------------------- [V7] teacher work is never cascaded away
 -- Deleting a chapter (directly, or through its book or the parent's account) is refused while a
 -- teacher has diagrams for it. The application never deletes a complete chapter, a book or an
--- account; an erasure of that kind needs a reviewed, audited workflow first (PO decision).
+-- account; an erasure of that kind needs a reviewed, audited workflow first (open policy decision).
 CREATE FUNCTION book_chapters_keep_teacher_diagrams() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM chapter_concept_diagrams WHERE chapter_id = OLD.id AND author_role = 'teacher') THEN
@@ -707,3 +720,77 @@ BEGIN
 END $$;
 CREATE TRIGGER book_chapters_keep_teacher_diagrams BEFORE DELETE ON book_chapters
   FOR EACH ROW EXECUTE FUNCTION book_chapters_keep_teacher_diagrams();
+
+-- ---------------------------------------------------------------- [V8] controlled takedown
+-- A released version (parent or teacher) can be taken out of readers' view and restored. One row
+-- per takedown; the row is never deleted while its version exists, and can change only once, to
+-- record the restoration. At most one takedown of a version is active at a time. The application
+-- hides a version from every reader while it has an active takedown; the author still sees it,
+-- marked as taken down. Who may do this is checked here as well as in the application: the active
+-- Super Admin, or an active Admin holding the 'content_oversight' permission
+-- (rd1_admin_content_oversight.CANDIDATE.sql; without that file only the Super Admin can).
+CREATE TABLE concept_diagram_takedowns (
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  diagram_id     uuid NOT NULL REFERENCES chapter_concept_diagrams (id) ON DELETE CASCADE,
+  taken_down_by  uuid NOT NULL REFERENCES accounts (id) DEFERRABLE INITIALLY DEFERRED,
+  reason         text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 10 AND 500),
+  taken_down_at  timestamptz NOT NULL DEFAULT now(),
+  restored_by    uuid REFERENCES accounts (id) DEFERRABLE INITIALLY DEFERRED,
+  restore_reason text CHECK (restore_reason IS NULL OR char_length(btrim(restore_reason)) BETWEEN 10 AND 500),
+  restored_at    timestamptz,
+  CONSTRAINT concept_diagram_takedowns_restore_complete
+    CHECK ((restored_at IS NULL) = (restored_by IS NULL) AND (restored_at IS NULL) = (restore_reason IS NULL)),
+  CONSTRAINT concept_diagram_takedowns_restore_after CHECK (restored_at IS NULL OR restored_at >= taken_down_at)
+);
+CREATE UNIQUE INDEX concept_diagram_takedowns_one_active ON concept_diagram_takedowns (diagram_id) WHERE restored_at IS NULL;
+CREATE INDEX concept_diagram_takedowns_history ON concept_diagram_takedowns (diagram_id, taken_down_at);
+
+CREATE FUNCTION concept_diagram_oversight_actor(p_actor uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM accounts a
+    WHERE a.id = p_actor AND a.status = 'active'
+      AND (a.role = 'superadmin'
+           OR (a.role = 'admin' AND EXISTS (SELECT 1 FROM admin_permissions p
+                                            WHERE p.account_id = a.id AND 'content_oversight' = ANY (p.permissions)))))
+$$;
+
+CREATE FUNCTION concept_diagram_takedowns_before_write() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  st text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    -- Takedown history goes only with its version (its chapter removed).
+    IF EXISTS (SELECT 1 FROM chapter_concept_diagrams WHERE id = OLD.diagram_id) THEN
+      RAISE EXCEPTION 'a concept diagram takedown is kept as history' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN OLD;
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    -- The version row is locked exclusively: serialised with a publication of the same version.
+    SELECT status INTO st FROM chapter_concept_diagrams WHERE id = NEW.diagram_id FOR UPDATE;
+    IF st IS NULL OR st = 'draft' THEN
+      RAISE EXCEPTION 'only a released concept diagram version can be taken down' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NOT concept_diagram_oversight_actor(NEW.taken_down_by) THEN
+      RAISE EXCEPTION 'this account may not take a concept diagram down' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NEW.restored_at IS NOT NULL OR NEW.restored_by IS NOT NULL OR NEW.restore_reason IS NOT NULL THEN
+      RAISE EXCEPTION 'a takedown starts active' USING ERRCODE = 'check_violation';
+    END IF;
+    NEW.taken_down_at := now();
+    RETURN NEW;
+  END IF;
+  -- UPDATE: only the one restoration.
+  IF (NEW.id, NEW.diagram_id, NEW.taken_down_by, NEW.reason, NEW.taken_down_at)
+       IS DISTINCT FROM (OLD.id, OLD.diagram_id, OLD.taken_down_by, OLD.reason, OLD.taken_down_at)
+     OR OLD.restored_at IS NOT NULL OR NEW.restored_at IS NULL THEN
+    RAISE EXCEPTION 'a concept diagram takedown cannot change, except to be restored once' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NOT concept_diagram_oversight_actor(NEW.restored_by) THEN
+    RAISE EXCEPTION 'this account may not restore a concept diagram' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  NEW.restored_at := now();
+  RETURN NEW;
+END $$;
+CREATE TRIGGER concept_diagram_takedowns_before_write BEFORE INSERT OR UPDATE OR DELETE ON concept_diagram_takedowns
+  FOR EACH ROW EXECUTE FUNCTION concept_diagram_takedowns_before_write();

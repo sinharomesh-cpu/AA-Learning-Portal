@@ -343,12 +343,20 @@ function bookTransaction<T>(sql: Sql, bookId: string, run: (tx: Tx) => Promise<T
     // Stale-form protection (Rev 5): the form's revision must be the book's revision now, read
     // after the per-book lock and before any write or audit (bookFormTokens.ts).
     const current = await bookRevision(tx, bookId);
-    if (form && form.revision !== current) throw new StaleBookForm();
+    // Q1 (PO direction 14 Nov): a form-protected change fails closed when the revision table is
+    // not installed (current === null): a token can never match "no revision".
+    if (form && (current === null || form.revision !== current)) throw new StaleBookForm();
     const out = await run(tx);
     // Every successful change moves the book's revision forward (only under the per-book lock).
     if (current !== null && (out as { ok?: unknown } | null)?.ok === true) {
-      await tx`INSERT INTO book_revisions (book_id, revision) VALUES (${bookId}, 1)
-               ON CONFLICT (book_id) DO UPDATE SET revision = book_revisions.revision + 1`;
+      const [r] = await tx<Array<{ revision: string }>>`
+        INSERT INTO book_revisions (book_id, revision) VALUES (${bookId}, 1)
+        ON CONFLICT (book_id) DO UPDATE SET revision = book_revisions.revision + 1 RETURNING revision::text`;
+      // Q2: the revision this change produced, read inside the same transaction, so the caller can
+      // hand the next step of a multi-step flow a token for exactly this state.
+      if (form) form.next = r!.revision;
+    } else if (form) {
+      form.next = current;
     }
     return out;
   }) as Promise<T>;
@@ -357,6 +365,8 @@ function bookTransaction<T>(sql: Sql, bookId: string, run: (tx: Tx) => Promise<T
 /** What a submitted book-page form says it was rendered at (checked token; see bookFormTokens.ts). */
 export interface FormRevision {
   revision: string | null;
+  /** Set by the transaction: the book's revision after this change (unchanged if it was refused). */
+  next?: string | null;
 }
 export type Stale = { ok: false; reason: 'stale' };
 class StaleBookForm extends Error {}
@@ -528,7 +538,8 @@ export async function startChapter(
   bookId: string,
   input: { number: unknown; title: unknown; description?: unknown; origin?: unknown },
   now: Date = new Date(),
-): Promise<StartChapterResult> {
+  form?: FormRevision,
+): Promise<StartChapterResult | Stale> {
   if (!(await activeParent(sql, parentId))) return { ok: false, reason: 'not_allowed' };
   const b = await ownBook(sql, parentId, bookId);
   if (!b || b.archived_at || b.form !== 'chapter_files') return { ok: false, reason: 'not_found' };
@@ -542,16 +553,22 @@ export async function startChapter(
   await discardStaleChapters(sql, parentId, now);
   try {
     // F1-R4: serialised with the book's other changes; parent and book (not archived) checked again inside.
-    return await bookTransaction(sql, bookId, async (tx): Promise<StartChapterResult> => {
-      if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
-      const again = await ownBook(tx, parentId, bookId);
-      if (!again || again.archived_at || again.form !== 'chapter_files') return { ok: false, reason: 'not_found' };
-      const [c] = await tx<Array<{ id: string }>>`
+    return await bookTransaction(
+      sql,
+      bookId,
+      async (tx): Promise<StartChapterResult> => {
+        if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
+        const again = await ownBook(tx, parentId, bookId);
+        if (!again || again.archived_at || again.form !== 'chapter_files') return { ok: false, reason: 'not_found' };
+        const [c] = await tx<Array<{ id: string }>>`
         INSERT INTO book_chapters (book_id, number, title, description, title_origin, complete, created_at)
         VALUES (${bookId}, ${number}, ${title}, ${description || null}, ${origin}, false, ${now}) RETURNING id`;
-      return { ok: true, chapterId: c!.id };
-    });
+        return { ok: true, chapterId: c!.id };
+      },
+      form,
+    );
   } catch (e) {
+    if (e instanceof StaleBookForm) return STALE;
     if (isUniqueViolation(e)) return { ok: false, reason: 'number_taken' };
     throw e;
   }
@@ -656,73 +673,115 @@ export async function finishChapter(
   chapterId: string,
   order: unknown,
   now: Date = new Date(),
-): Promise<FinishChapterResult> {
+  form?: FormRevision & { bookId: string },
+): Promise<FinishChapterResult | Stale> {
   if (!(await activeParent(sql, parentId))) return { ok: false, reason: 'not_allowed' };
   const first = await pendingChapter(sql, parentId, chapterId);
-  if (!first) return { ok: false, reason: 'not_found' };
+  if (!first || (form && form.bookId !== first.book_id)) return { ok: false, reason: 'not_found' };
   const ids = Array.isArray(order) ? order.map(line) : [];
   // F1-R4: serialised with the book's other changes; parent, book (not archived) and chapter checked again inside.
-  return bookTransaction(sql, first.book_id, async (tx): Promise<FinishChapterResult> => {
-    if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
-    const c = await pendingChapter(tx, parentId, chapterId);
-    if (!c) return { ok: false, reason: 'not_found' };
-    if (!c.files) return { ok: false, reason: 'no_files' };
-    const [locked] = await tx`SELECT 1 FROM book_chapters WHERE id = ${chapterId} AND NOT complete FOR UPDATE`;
-    if (!locked) return { ok: false, reason: 'not_found' };
-    const files = await tx<
-      Array<{ file_id: string }>
-    >`SELECT file_id FROM book_chapter_files WHERE chapter_id = ${chapterId}`;
-    const have = new Set(files.map((f) => f.file_id));
-    if (ids.length !== have.size || new Set(ids).size !== ids.length || ids.some((id) => !have.has(id))) {
-      return { ok: false, reason: 'invalid' };
-    }
-    // Positions are checked at the end of the save, so they can be swapped freely here.
-    for (const [i, id] of ids.entries()) {
-      await tx`UPDATE book_chapter_files SET position = ${i + 1} WHERE chapter_id = ${chapterId} AND file_id = ${id}`;
-    }
-    await tx`UPDATE book_chapters SET complete = true WHERE id = ${chapterId}`;
-    await tx`UPDATE books SET updated_at = ${now} WHERE id = ${c.book_id}`;
-    await writeAudit(
-      tx,
-      {
-        type: 'BOOK_CHAPTER_ADDED',
-        outcome: 'success',
-        actorId: parentId,
-        details: { bookId: c.book_id, files: ids.length },
+  return staleOr(
+    bookTransaction(
+      sql,
+      first.book_id,
+      async (tx): Promise<FinishChapterResult> => {
+        if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
+        const c = await pendingChapter(tx, parentId, chapterId);
+        if (!c) return { ok: false, reason: 'not_found' };
+        if (!c.files) return { ok: false, reason: 'no_files' };
+        const [locked] = await tx`SELECT 1 FROM book_chapters WHERE id = ${chapterId} AND NOT complete FOR UPDATE`;
+        if (!locked) return { ok: false, reason: 'not_found' };
+        const files = await tx<
+          Array<{ file_id: string }>
+        >`SELECT file_id FROM book_chapter_files WHERE chapter_id = ${chapterId}`;
+        const have = new Set(files.map((f) => f.file_id));
+        if (ids.length !== have.size || new Set(ids).size !== ids.length || ids.some((id) => !have.has(id))) {
+          return { ok: false, reason: 'invalid' };
+        }
+        // Positions are checked at the end of the save, so they can be swapped freely here.
+        for (const [i, id] of ids.entries()) {
+          await tx`UPDATE book_chapter_files SET position = ${i + 1} WHERE chapter_id = ${chapterId} AND file_id = ${id}`;
+        }
+        await tx`UPDATE book_chapters SET complete = true WHERE id = ${chapterId}`;
+        await tx`UPDATE books SET updated_at = ${now} WHERE id = ${c.book_id}`;
+        await writeAudit(
+          tx,
+          {
+            type: 'BOOK_CHAPTER_ADDED',
+            outcome: 'success',
+            actorId: parentId,
+            details: { bookId: c.book_id, files: ids.length },
+          },
+          now,
+        );
+        return { ok: true };
       },
-      now,
-    );
-    return { ok: true };
-  });
+      form,
+    ),
+  );
 }
 
-/** The parent cancelled an unfinished chapter: it and its files go. */
+/**
+ * The parent cancelled an unfinished chapter: it and its files go. L-1 (PO, 14 Nov 2026): refused,
+ * changing nothing, while the chapter has a concept diagram; the parent discards the diagram first.
+ */
 export async function discardChapter(
   sql: Sql,
   parentId: string,
   chapterId: string,
   now: Date = new Date(),
-): Promise<Simple> {
+): Promise<Simple | { ok: false; reason: 'has_diagram' }> {
   if (!(await activeParent(sql, parentId))) return { ok: false, reason: 'not_allowed' };
   if (!(await pendingChapter(sql, parentId, chapterId))) return { ok: false, reason: 'not_found' };
-  await dropChapter(sql, parentId, chapterId, now);
-  return { ok: true };
+  const r = await dropChapter(sql, parentId, chapterId, now);
+  return r === 'dropped' ? { ok: true } : { ok: false, reason: r === 'has_diagram' ? 'has_diagram' : 'not_found' };
 }
 
-async function dropChapter(sql: Sql, parentId: string, chapterId: string, now: Date) {
-  const files = await sql<Array<{ file_id: string }>>`
-    DELETE FROM book_chapter_files WHERE chapter_id = ${chapterId} RETURNING file_id`;
-  await sql`DELETE FROM book_chapters WHERE id = ${chapterId} AND NOT complete`;
-  for (const f of files) await removeFile(sql, parentId, f.file_id, now);
+/**
+ * Removes one unfinished chapter and its files, unless it has a concept diagram (L-1).
+ *
+ * One transaction: the chapter row is locked FOR UPDATE first, then the diagram check, then the
+ * deletes. A concept-diagram write locks the same chapter row FOR SHARE (concept_diagram_author_lock),
+ * so the two are serialised: a draft that commits first is seen here and the chapter is kept; a
+ * draft that arrives second waits, finds the chapter gone and is refused. The diagram, its series
+ * and its version counter are therefore never removed by this path.
+ */
+async function dropChapter(
+  sql: Sql,
+  parentId: string,
+  chapterId: string,
+  now: Date,
+): Promise<'dropped' | 'has_diagram' | 'gone'> {
+  const out = await sql.begin('isolation level read committed', async (tx) => {
+    const [c] = await tx`SELECT 1 FROM book_chapters WHERE id = ${chapterId} AND NOT complete FOR UPDATE`;
+    if (!c) return { state: 'gone' as const, files: [] as string[] };
+    const [d] = await tx<
+      Array<{ ok: boolean }>
+    >`SELECT to_regclass('public.chapter_concept_diagrams') IS NOT NULL AS ok`;
+    if (d?.ok) {
+      const [x] = await tx`SELECT 1 FROM chapter_concept_diagrams WHERE chapter_id = ${chapterId} LIMIT 1`;
+      if (x) return { state: 'has_diagram' as const, files: [] as string[] };
+    }
+    const files = await tx<Array<{ file_id: string }>>`
+      DELETE FROM book_chapter_files WHERE chapter_id = ${chapterId} RETURNING file_id`;
+    await tx`DELETE FROM book_chapters WHERE id = ${chapterId} AND NOT complete`;
+    return { state: 'dropped' as const, files: files.map((f) => f.file_id) };
+  });
+  for (const f of out.files) await removeFile(sql, parentId, f, now);
+  return out.state;
 }
 
-/** Unfinished chapters left for more than two hours (a closed tab) are removed with their files. */
+/**
+ * Unfinished chapters left for more than two hours (a closed tab) are removed with their files.
+ * L-1: a chapter that has a concept diagram is skipped and kept. Returns how many were removed.
+ */
 export async function discardStaleChapters(sql: Sql, parentId: string, now: Date = new Date()): Promise<number> {
   const stale = await sql<Array<{ id: string }>>`
     SELECT c.id FROM book_chapters c JOIN books b ON b.id = c.book_id
     WHERE b.owner_id = ${parentId} AND NOT c.complete AND c.created_at < ${new Date(now.getTime() - STALE_CHAPTER_MS)}`;
-  for (const c of stale) await dropChapter(sql, parentId, c.id, now);
-  return stale.length;
+  let removed = 0;
+  for (const c of stale) if ((await dropChapter(sql, parentId, c.id, now)) === 'dropped') removed += 1;
+  return removed;
 }
 
 /** The parent corrects a chapter's number, title or description (B-1: the parent's words). */
@@ -865,7 +924,7 @@ export async function archiveChapter(
   chapterId: string,
   now: Date = new Date(),
   form?: FormRevision & { bookId: string },
-): Promise<Simple | Stale> {
+): Promise<Simple | Stale | InUse> {
   if (!UUID.test(parentId) || !UUID.test(chapterId)) return { ok: false, reason: 'not_found' };
   const bookId = await chapterBook(sql, parentId, chapterId);
   if (!bookId || (form && form.bookId !== bookId)) return { ok: false, reason: 'not_found' };
@@ -874,8 +933,14 @@ export async function archiveChapter(
     bookTransaction(
       sql,
       bookId,
-      async (tx): Promise<Simple> => {
+      async (tx): Promise<Simple | InUse> => {
         if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_found' };
+        // L-2 (PO, 14 Nov 2026): the same in-use rule as an F-2 re-split. The chapter is locked FOR
+        // UPDATE first, so a concurrent diagram write, lesson request or material share is serialised.
+        const [live] = await tx`SELECT 1 FROM book_chapters WHERE id = ${chapterId} AND archived_at IS NULL FOR UPDATE`;
+        if (!live) return { ok: false, reason: 'not_found' };
+        const use = await chapterUse(tx, [chapterId]);
+        if (use) return { ok: false, reason: 'in_use', use };
         const rows = await tx`
       UPDATE book_chapters c SET archived_at = ${now} FROM books b
       WHERE c.id = ${chapterId} AND b.id = c.book_id AND b.owner_id = ${parentId} AND c.archived_at IS NULL RETURNING c.id`;

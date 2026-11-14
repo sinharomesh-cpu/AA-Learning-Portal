@@ -66,11 +66,26 @@ function TextArea({ label, name, error, hint }: { label: string; name: string; e
   );
 }
 
-function PermissionBoxes({ checked, error }: { checked: readonly string[]; error?: string }) {
+/** RD-1: offered only where the database can store it (its candidate SQL is installed). */
+const OVERSIGHT_BOX = [
+  'content_oversight',
+  'Concept diagram oversight',
+  'Read published concept diagrams written by parents and teachers, and take one down or restore it, with a reason. Never drafts; no editing or deleting.',
+] as const;
+
+function PermissionBoxes({
+  checked,
+  error,
+  oversight = false,
+}: {
+  checked: readonly string[];
+  error?: string;
+  oversight?: boolean;
+}) {
   return (
     <fieldset className={cx(TILE, 'm-0')} aria-describedby={error ? 'perm-error' : undefined}>
       <legend className="float-left w-full mb-2 p-0 text-sm font-bold">What can this admin manage?</legend>
-      {PERMISSIONS.map(([value, title, hint]) => (
+      {[...PERMISSIONS, ...(oversight ? [OVERSIGHT_BOX] : [])].map(([value, title, hint]) => (
         <label
           key={value}
           className="flex items-start gap-3 rounded-[16px] border-2 border-card-border p-3 has-[:checked]:border-primary"
@@ -105,7 +120,7 @@ const NEVER = (
   </p>
 );
 
-export function AddAdminForm() {
+export function AddAdminForm({ oversight = false }: { oversight?: boolean }) {
   const [state, action, pending] = useActionState<AdminFormState, FormData>(createAdminAction, {});
   const v = state.values ?? {};
   const e = state.fieldErrors ?? {};
@@ -114,7 +129,7 @@ export function AddAdminForm() {
       <Messages state={state} />
       <TextField label="Name" name="name" defaultValue={v.name as string} error={e.name} required />
       <TextField label="Email" name="email" type="email" defaultValue={v.email as string} error={e.email} required />
-      <PermissionBoxes checked={(v.permissions as string[]) ?? []} error={e.permissions} />
+      <PermissionBoxes checked={(v.permissions as string[]) ?? []} error={e.permissions} oversight={oversight} />
       {NEVER}
       <Button type="submit" inactive={pending} className="self-start">
         Send invitation
@@ -129,8 +144,10 @@ export function AddAdminForm() {
 
 export function AdminRowForm({
   admin,
+  oversight = false,
 }: {
   admin: { id: string; name: string; status: string; invited: boolean; permissions: string[] };
+  oversight?: boolean;
 }) {
   const [state, action, pending] = useActionState<AdminFormState, FormData>(updateAdminAction, {});
   const [open, setOpen] = useState(false);
@@ -150,7 +167,7 @@ export function AdminRowForm({
     <form action={action} className="flex flex-col gap-3" noValidate>
       <input type="hidden" name="adminId" value={admin.id} />
       <Messages state={state} />
-      <PermissionBoxes checked={admin.permissions} />
+      <PermissionBoxes checked={admin.permissions} oversight={oversight} />
       <label className="flex items-center gap-3 text-[15px] font-bold">
         <input
           type="checkbox"

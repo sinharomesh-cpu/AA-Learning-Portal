@@ -8,11 +8,14 @@ import { fileURLToPath } from 'node:url';
 const draft = (name: string) => fileURLToPath(new URL(`../../db/drafts/${name}`, import.meta.url));
 const list = (env: string | undefined, fallback: string[]) => env?.split(',').filter(Boolean) ?? fallback;
 
-/** [diagram schema v7, D1 limits configuration] */
+/** [diagram schema v8, D1 limits configuration] */
 export const RD1_DUAL_AUTHOR_SQL = list(process.env.AA_RD1_DUAL_AUTHOR_SQL, [
-  draft('rd1a_concept_diagrams.CANDIDATE_v7.sql'),
-  draft('rd1a_concept_diagram_limits.PROPOSED_CONFIG.sql'),
+  draft('rd1a_concept_diagrams.CANDIDATE_v8.sql'),
+  draft('rd1a_concept_diagram_limits.CANDIDATE.sql'),
 ]);
 export const RD1_BOOK_REVISIONS_SQL = list(process.env.AA_RD1_BOOK_REVISIONS_SQL, [
   draft('rd1_book_revisions.CANDIDATE.sql'),
 ]);
+/** The explicit Admin permission for concept-diagram oversight (widens the 0006 CHECK). */
+export const RD1_OVERSIGHT_SQL = [draft('rd1_admin_content_oversight.CANDIDATE.sql')];
+export const RD1_OVERSIGHT_ROLLBACK_SQL = draft('rd1_admin_content_oversight_rollback.CANDIDATE.sql');

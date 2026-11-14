@@ -117,7 +117,7 @@ describe.skipIf(REV.length === 0)('stale book forms with the book_revisions cand
   });
 });
 
-describe('without the book_revisions candidate: existing behaviour unchanged', () => {
+describe('without the book_revisions candidate: protected changes fail closed (Q1, PO direction 14 Nov 2026)', () => {
   let db: Awaited<ReturnType<typeof freshDatabase>>;
   let sql: Pg;
   beforeAll(async () => {
@@ -126,13 +126,21 @@ describe('without the book_revisions candidate: existing behaviour unchanged', (
   });
   afterAll(async () => db?.drop());
 
-  it('no revision is tracked; a form token with no revision is accepted', async () => {
+  it('no revision can be read, so any form-protected change is refused and nothing is written', async () => {
     const f = await family(sql);
     expect(await bookRevision(sql, f.book)).toBeNull();
-    expect(
-      await setBookStatus(sql, f.parent, f.book, { childIds: [f.a, f.b] }, new Date(), { revision: null }),
-    ).toEqual({
-      ok: true,
-    });
+    const before = await state(sql, f.book, f.parent);
+    for (const revision of [null, '0', '3']) {
+      expect(await setBookStatus(sql, f.parent, f.book, { childIds: [f.a, f.b] }, new Date(), { revision })).toEqual({
+        ok: false,
+        reason: 'stale',
+      });
+    }
+    expect(await state(sql, f.book, f.parent)).toBe(before);
+  });
+
+  it('a server-side call that is not a form (no token) is unchanged by this rule', async () => {
+    const f = await family(sql);
+    expect(await setBookStatus(sql, f.parent, f.book, { childIds: [f.a, f.b] })).toEqual({ ok: true });
   });
 });

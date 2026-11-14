@@ -13,7 +13,7 @@ import {
 
 /**
  * RD-1 Concept Diagram, dual author (Parent + Teacher). NEW LOCAL IMPLEMENTATION (13 Nov 2026),
- * built on the local SQL candidate v7; not recovered code.
+ * built on the local SQL candidate v8; not recovered code.
  *
  * Security (SEC-1, SEC-2):
  * - The actor is ALWAYS the authenticated session account, passed in by the server action; its
@@ -26,6 +26,7 @@ import {
  *   subject, book given to that student and published, chapter complete).
  * - Teacher publication recipients are computed on the server at publish time, inside the same
  *   transaction as the publication, and checked again row by row by the database.
+ * - A version under takedown (conceptDiagramOversight.ts) is hidden from every reader.
  * - Readers see only published content: a parent's current published version, and the teacher
  *   publications that are current FOR THE STUDENT concerned. Never a draft, a superseded version or
  *   another student's publication.
@@ -51,7 +52,13 @@ const fail = <T>(error: DiagramError, detail?: string): DiagramResult<T> => ({ o
 
 // ---------------------------------------------------------------- readiness (D1 Option A)
 
-const READ_TABLES = ['chapter_concept_diagrams', 'concept_nodes', 'concept_links'];
+// The takedown table is required for reading: without it a version under takedown could not be
+// recognised, so readers fail closed.
+const READ_TABLES = ['chapter_concept_diagrams', 'concept_nodes', 'concept_links', 'concept_diagram_takedowns'];
+
+/** SQL fragment: this diagram (alias d) has no active takedown. Every reader query carries it. */
+const notTakenDown = (sql: Db) =>
+  sql`NOT EXISTS (SELECT 1 FROM concept_diagram_takedowns t WHERE t.diagram_id = d.id AND t.restored_at IS NULL)`;
 
 /** Readers: the content tables exist (published diagrams stay readable without D1). */
 export async function conceptDiagramsReadable(sql: Db): Promise<boolean> {
@@ -182,7 +189,7 @@ interface DiagramRow {
   published_at: Date | null;
 }
 
-async function contentOf(sql: Db, diagramId: string, sourceNote: string | null): Promise<DiagramContent> {
+export async function contentOf(sql: Db, diagramId: string, sourceNote: string | null): Promise<DiagramContent> {
   const nodes = await sql<
     Array<{
       node_key: string;
@@ -218,7 +225,7 @@ export interface AuthorView {
   author: AuthorChapter;
   draft: { version: number; content: DiagramContent } | null;
   /** Parent: the current published version. Teacher: the latest released version. */
-  published: { version: number; publishedAt: Date; content: DiagramContent } | null;
+  published: { version: number; publishedAt: Date; content: DiagramContent; takenDown: boolean } | null;
   /** Teacher only: students in scope now, and how many of them do not yet have the latest version. */
   teacher: { scopeCount: number; missingLatest: number } | null;
   /** Version history of THIS author's series (numbers and states only). */
@@ -236,6 +243,10 @@ export async function getAuthorView(sql: Sql, actorId: string, chapterId: string
     WHERE chapter_id = ${chapterId} AND author_id = ${actorId} ORDER BY version DESC`;
   const draftRow = rows.find((r) => r.status === 'draft');
   const pubRow = rows.find((r) => r.status === 'published'); // parent: the one current; teacher: newest released
+  // The author is told that their version is under takedown (not why, and not by whom).
+  const [down] = pubRow
+    ? await sql`SELECT 1 FROM concept_diagram_takedowns WHERE diagram_id = ${pubRow.id} AND restored_at IS NULL`
+    : [];
   let teacher: AuthorView['teacher'] = null;
   if (author.role === 'teacher') {
     const [s] = await sql<Array<{ n: number }>>`
@@ -244,7 +255,7 @@ export async function getAuthorView(sql: Sql, actorId: string, chapterId: string
       SELECT count(DISTINCT x)::int AS n FROM concept_diagram_teacher_scope(${actorId}::uuid, ${chapterId}::uuid) AS x
       WHERE NOT EXISTS (SELECT 1 FROM concept_diagram_publications p
                         WHERE p.diagram_id = ${pubRow?.id ?? null}::uuid AND p.student_id = x AND p.superseded_at IS NULL)`;
-    teacher = { scopeCount: s?.n ?? 0, missingLatest: pubRow ? (m?.n ?? 0) : 0 };
+    teacher = { scopeCount: s?.n ?? 0, missingLatest: pubRow && !down ? (m?.n ?? 0) : 0 };
   }
   return {
     ok: true,
@@ -258,6 +269,7 @@ export async function getAuthorView(sql: Sql, actorId: string, chapterId: string
             version: pubRow.version,
             publishedAt: pubRow.published_at!,
             content: await contentOf(sql, pubRow.id, pubRow.source_note),
+            takenDown: Boolean(down),
           }
         : null,
       teacher,
@@ -446,6 +458,16 @@ export async function publish(
             ON s.chapter_id = d.chapter_id AND s.author_id = d.author_id AND s.latest_released = d.version
           WHERE d.chapter_id = ${chapterId} AND d.author_id = ${actorId}`;
         target = latest?.id ?? null;
+        if (target) {
+          const [down] =
+            await tx`SELECT 1 FROM concept_diagram_takedowns WHERE diagram_id = ${target} AND restored_at IS NULL`;
+          if (down) {
+            return fail(
+              'publish_refused',
+              'This version has been taken down by AA Pro and cannot be shared. Start a new version to publish again.',
+            );
+          }
+        }
       }
       if (!target) return fail('no_draft');
       const recipients = (
@@ -546,6 +568,7 @@ async function teacherPublicationsFor(sql: Db, studentId: string, chapterId: str
     JOIN chapter_concept_diagrams d ON d.id = p.diagram_id AND d.author_role = 'teacher'
     JOIN accounts a ON a.id = p.author_id
     WHERE p.student_id = ${studentId} AND p.chapter_id = ${chapterId} AND p.superseded_at IS NULL
+      AND ${notTakenDown(sql)}
     ORDER BY a.display_name, p.author_id`;
   const out: PublishedDiagram[] = [];
   for (const r of rows) {
@@ -585,7 +608,8 @@ export async function readChapter(
   >`
     SELECT d.id, d.source_note, d.version, d.published_at, a.display_name AS name
     FROM chapter_concept_diagrams d JOIN books b ON b.owner_id = d.author_id JOIN accounts a ON a.id = d.author_id
-    WHERE d.chapter_id = ${chapterId} AND b.id = ${book.id} AND d.author_role = 'parent' AND d.status = 'published'`;
+    WHERE d.chapter_id = ${chapterId} AND b.id = ${book.id} AND d.author_role = 'parent' AND d.status = 'published'
+      AND ${notTakenDown(sql)}`;
   if (p) {
     const content = await readable(sql, p);
     if (content)
@@ -659,86 +683,4 @@ export async function teacherAuthorableChapters(
     WHERE c.archived_at IS NULL AND c.complete AND b.status = 'published' AND b.archived_at IS NULL
       AND EXISTS (SELECT 1 FROM concept_diagram_teacher_scope(${teacherId}::uuid, c.id))
     ORDER BY b.title, b.id, c.number`;
-}
-
-// ---------------------------------------------------------------- admin oversight (audited read only)
-
-export interface AdminDiagramVersion {
-  authorRole: 'parent' | 'teacher';
-  authorName: string;
-  version: number;
-  status: 'published' | 'superseded';
-  publishedAt: Date;
-  /** Teacher versions: how many students currently have this version. */
-  currentStudents: number;
-  content: DiagramContent;
-}
-
-/**
- * Admin oversight of one chapter's released concept diagrams (PO: audited read, no routine edit
- * or delete). Every read is audited, including a refused one. Drafts are not included (open
- * question for the PO, see the evidence pack); there is no admin write path at all.
- */
-export async function adminReadChapterDiagrams(
-  sql: Sql,
-  adminId: string,
-  chapterId: string,
-  now = new Date(),
-): Promise<AdminDiagramVersion[] | null> {
-  if (!UUID.test(adminId) || !UUID.test(chapterId)) return null;
-  const [a] = await sql<Array<{ role: string }>>`SELECT role FROM accounts WHERE id = ${adminId} AND status = 'active'`;
-  const allowed = a?.role === 'admin' || a?.role === 'superadmin';
-  if (!allowed || !(await conceptDiagramsReadable(sql))) {
-    await writeAudit(
-      sql,
-      {
-        type: 'CONCEPT_DIAGRAM_ADMIN_READ',
-        outcome: 'denied',
-        actorId: UUID.test(adminId) ? adminId : null,
-        details: { chapterId },
-      },
-      now,
-    );
-    return null;
-  }
-  const rows = await sql<
-    Array<{
-      id: string;
-      author_role: 'parent' | 'teacher';
-      name: string;
-      version: number;
-      status: 'published' | 'superseded';
-      published_at: Date;
-      source_note: string | null;
-      current: number;
-    }>
-  >`
-    SELECT d.id, d.author_role, a.display_name AS name, d.version, d.status, d.published_at, d.source_note,
-           (SELECT count(*)::int FROM concept_diagram_publications p WHERE p.diagram_id = d.id AND p.superseded_at IS NULL) AS current
-    FROM chapter_concept_diagrams d JOIN accounts a ON a.id = d.author_id
-    WHERE d.chapter_id = ${chapterId} AND d.status IN ('published', 'superseded')
-    ORDER BY d.author_role, a.display_name, d.author_id, d.version DESC`;
-  const out: AdminDiagramVersion[] = [];
-  for (const r of rows) {
-    out.push({
-      authorRole: r.author_role,
-      authorName: r.name,
-      version: r.version,
-      status: r.status,
-      publishedAt: r.published_at,
-      currentStudents: r.current,
-      content: await contentOf(sql, r.id, r.source_note),
-    });
-  }
-  await writeAudit(
-    sql,
-    {
-      type: 'CONCEPT_DIAGRAM_ADMIN_READ',
-      outcome: 'success',
-      actorId: adminId,
-      details: { chapterId, versions: out.length },
-    },
-    now,
-  );
-  return out;
 }

@@ -8,7 +8,7 @@ import { activeLink, createAdult, createChild } from './helpers';
 import { freshDatabase, type Pg } from './concurrency';
 
 /**
- * RD-1 account lifecycle (Test Environment Readiness, 14 Nov 2026; candidate v7). What happens to
+ * RD-1 account lifecycle (Test Environment Readiness, 14 Nov 2026; candidate v8). What happens to
  * concept diagrams and their per-student publication history when an account is hard-deleted at the
  * database, or deactivated. The question asked of every case: can removing one account silently
  * remove ANOTHER author's content or publication history? Each case states the mechanism observed
@@ -301,55 +301,50 @@ describe.skipIf(FILES.length === 0)(
       expect(hits).toEqual(['server/books.ts: DELETE FROM book_chapters WHERE id = ${chapterId} AND NOT complete']);
     });
 
-    /**
-     * FINDING L-1 (14 Nov 2026), recorded as OBSERVED behaviour, not as accepted behaviour. A parent may
-     * keep a draft on an incomplete chapter (accepted decision). The existing upload flow deletes an
-     * unfinished chapter when the parent discards it, and automatically when it is more than two hours
-     * old and the parent starts another chapter. The chapter cascade then removes the parent's OWN draft
-     * and its series (version counter). No other author can be affected: a teacher can only write on a
-     * COMPLETE chapter, and the v7 guard refuses the delete if any teacher diagram exists. Whether the
-     * parent's own draft should block or survive this is an open PO decision (readiness pack, L-1);
-     * when it is decided this test changes with the code.
-     */
-    it("[FINDING L-1] discarding an unfinished chapter (by hand, or automatically after 2 hours) removes the parent's own draft on it", async () => {
+    it("L-1 fixed: an unfinished chapter that has the parent's draft is kept by both clean-up paths, with its series and version counter", async () => {
       const { discardChapter, discardStaleChapters } = await import('@/server/books');
-      for (const path_ of ['by hand', 'stale'] as const) {
-        const w = await world();
-        const [c] = await sql<{ id: string }[]>`
-        INSERT INTO book_chapters (book_id, number, title, complete, created_at)
-        VALUES (${w.book}, 2, 'Unfinished (sample)', false, now() - interval '3 hours') RETURNING id`;
-        expect(await startDraft(sql, w.parent, c!.id)).toEqual({ ok: true, value: { version: 1 } });
-        expect((await sql`SELECT 1 FROM chapter_concept_diagrams WHERE chapter_id = ${c!.id}`).length).toBe(1);
-        if (path_ === 'by hand') expect(await discardChapter(sql, w.parent, c!.id)).toEqual({ ok: true });
-        else expect(await discardStaleChapters(sql, w.parent)).toBe(1);
-        expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${c!.id}`).length, path_).toBe(0);
-        expect((await sql`SELECT 1 FROM chapter_concept_diagrams WHERE chapter_id = ${c!.id}`).length, path_).toBe(0); // OBSERVED
-        expect((await sql`SELECT 1 FROM concept_diagram_series WHERE chapter_id = ${c!.id}`).length, path_).toBe(0); // OBSERVED
-      }
+      const w = await world();
+      const mk = async (n: number) =>
+        (
+          await sql<{ id: string }[]>`
+            INSERT INTO book_chapters (book_id, number, title, complete, created_at)
+            VALUES (${w.book}, ${n}, ${`Unfinished ${n} (sample)`}, false, now() - interval '3 hours') RETURNING id`
+        )[0]!.id;
+      const withDraft = await mk(2);
+      const plain = await mk(3);
+      expect(await startDraft(sql, w.parent, withDraft)).toEqual({ ok: true, value: { version: 1 } });
+      const before = await snapshot(withDraft);
+      // By hand: refused, nothing removed.
+      expect(await discardChapter(sql, w.parent, withDraft)).toEqual({ ok: false, reason: 'has_diagram' });
+      // Automatic (older than two hours): the chapter with a diagram is skipped; the plain one goes.
+      expect(await discardStaleChapters(sql, w.parent)).toBe(1);
+      expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${withDraft}`).length).toBe(1);
+      expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${plain}`).length).toBe(0);
+      expect(await snapshot(withDraft)).toBe(before);
+      expect(
+        (await sql`SELECT last_version FROM concept_diagram_series WHERE chapter_id = ${withDraft}`)[0]!.last_version,
+      ).toBe(1);
+      // After the parent explicitly discards the diagram, the unfinished chapter can be discarded.
+      const { discardDraft } = await import('@/server/conceptDiagrams');
+      expect((await discardDraft(sql, w.parent, withDraft)).ok).toBe(true);
+      expect(await discardChapter(sql, w.parent, withDraft)).toEqual({ ok: true });
+      expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${withDraft}`).length).toBe(0);
     });
 
-    /**
-     * FINDING L-2 (14 Nov 2026), recorded as OBSERVED behaviour, not as accepted behaviour. The parent
-     * can archive a single chapter (an existing action; there is no "restore chapter"). Nothing is
-     * deleted, but a teacher's published diagram for that chapter is no longer shown to the students it
-     * was published to, and the teacher can no longer open it. F-2 refuses a RE-SPLIT for a chapter in
-     * use; the single-chapter archive has no such check. Whether it should is an open PO decision.
-     */
-    it("[FINDING L-2] archiving a chapter keeps every diagram row but hides a teacher's publication from its students", async () => {
-      const { archiveChapter } = await import('@/server/books');
+    it('L-2 fixed: a chapter with any concept diagram cannot be archived; students keep reading it', async () => {
+      const { archiveChapter, getBookForViewer } = await import('@/server/books');
       const w = await world();
       await teacherPublishes(w, w.tA, [w.a, w.b], 'Teacher A v1');
       const before = await snapshot(w.ch);
-      const { getBookForViewer } = await import('@/server/books');
       const seen = async () => {
         const book = await getBookForViewer(sql, w.a, w.book);
         return book ? ((await readChapter(sql, { id: w.a, role: 'student' }, book, w.ch))?.teachers.length ?? 0) : 0;
       };
       expect(await seen()).toBe(1);
-      expect(await archiveChapter(sql, w.parent, w.ch)).toEqual({ ok: true }); // OBSERVED: allowed
-      expect(await snapshot(w.ch)).toBe(before); // nothing deleted
-      expect(await seen()).toBe(0); // OBSERVED: no longer readable by the student
-      expect(await startDraft(sql, w.tA, w.ch)).toMatchObject({ ok: false, error: 'not_found' }); // nor by its author
+      expect(await archiveChapter(sql, w.parent, w.ch)).toEqual({ ok: false, reason: 'in_use', use: 'diagrams' });
+      expect(await snapshot(w.ch)).toBe(before);
+      expect((await sql`SELECT archived_at FROM book_chapters WHERE id = ${w.ch}`)[0]!.archived_at).toBeNull();
+      expect(await seen()).toBe(1);
     });
   },
 );

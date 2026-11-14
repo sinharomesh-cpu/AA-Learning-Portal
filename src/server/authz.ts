@@ -28,7 +28,7 @@ export async function requireRole(role: Role): Promise<Access> {
  * The server functions in admin.ts check the same rules again against the database.
  */
 export async function requireAdmin(
-  permission?: 'accounts' | 'teacher_approvals' | 'audit_log' | 'superadmin',
+  permission?: 'accounts' | 'teacher_approvals' | 'audit_log' | 'content_oversight' | 'superadmin',
 ): Promise<Access> {
   const viewer = await getViewer();
   if (!viewer) redirect('/sign-in');
