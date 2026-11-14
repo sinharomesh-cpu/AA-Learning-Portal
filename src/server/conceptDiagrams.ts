@@ -624,6 +624,10 @@ export async function readChapter(
   if (viewer.role === 'student') {
     reading.teachers = await teacherPublicationsFor(sql, viewer.id, chapterId);
   } else if (viewer.role === 'parent') {
+    // PO decision 4 (15 Nov 2026): a guardian who is not the book's owner reads here only what the
+    // teachers published for their own child. The owner's own diagram is the owner's (and their
+    // children's and teachers') to read; it is not shown to another guardian as "your diagram".
+    if (!book.isOwner) reading.parent = null;
     // Only this parent's own children who were given the book; per child, read-only.
     const kids = await sql<Array<{ id: string; name: string }>>`
       SELECT a.id, a.display_name AS name FROM guardian_links g
@@ -683,4 +687,160 @@ export async function teacherAuthorableChapters(
     WHERE c.archived_at IS NULL AND c.complete AND b.status = 'published' AND b.archived_at IS NULL
       AND EXISTS (SELECT 1 FROM concept_diagram_teacher_scope(${teacherId}::uuid, c.id))
     ORDER BY b.title, b.id, c.number`;
+}
+
+// ---------------------------------------------------------------- parent overview (lists only)
+
+export interface ParentOwnDiagramRow {
+  bookId: string;
+  bookTitle: string;
+  subject: string;
+  chapterId: string;
+  chapterNumber: number;
+  chapterTitle: string;
+  /** False while the chapter's upload is unfinished: a draft may be kept, publishing waits. */
+  chapterComplete: boolean;
+  /** The parent's open draft, if any: its version and when it was started (not when last saved). */
+  draft: { version: number; startedAt: Date } | null;
+  /** The parent's current published version, if any. */
+  published: { version: number; publishedAt: Date; takenDown: boolean } | null;
+}
+
+/**
+ * RD-1 parent overview, section A: every chapter the parent may write a concept diagram for (the
+ * same rule as authorChapter: their own book, not archived, chapter not archived; an incomplete
+ * chapter is allowed for a draft), with the state of the parent's OWN series only. A list: no
+ * diagram content, no ids of diagrams, nothing of any other author.
+ *
+ * The schema records when a draft was started and when a version was published; it does not
+ * record when a draft was last saved, so no "last updated" value exists or is derived.
+ */
+export async function parentOwnDiagramOverview(sql: Sql, parentId: string): Promise<ParentOwnDiagramRow[] | null> {
+  if (!UUID.test(parentId) || !(await conceptDiagramsSchemaReady(sql))) return null;
+  if ((await actorRole(sql, parentId)) !== 'parent') return null;
+  const rows = await sql<
+    Array<{
+      book_id: string;
+      book_title: string;
+      subject: string;
+      chapter_id: string;
+      number: number;
+      title: string;
+      complete: boolean;
+      draft_version: number | null;
+      draft_started: Date | null;
+      pub_version: number | null;
+      pub_at: Date | null;
+      down: boolean | null;
+    }>
+  >`
+    SELECT b.id AS book_id, b.title AS book_title, b.subject, c.id AS chapter_id, c.number, c.title, c.complete,
+           dr.version AS draft_version, dr.created_at AS draft_started,
+           pu.version AS pub_version, pu.published_at AS pub_at,
+           EXISTS (SELECT 1 FROM concept_diagram_takedowns t WHERE t.diagram_id = pu.id AND t.restored_at IS NULL) AS down
+    FROM books b
+    JOIN book_chapters c ON c.book_id = b.id AND c.archived_at IS NULL
+    LEFT JOIN chapter_concept_diagrams dr
+      ON dr.chapter_id = c.id AND dr.author_id = b.owner_id AND dr.author_role = 'parent' AND dr.status = 'draft'
+    LEFT JOIN chapter_concept_diagrams pu
+      ON pu.chapter_id = c.id AND pu.author_id = b.owner_id AND pu.author_role = 'parent' AND pu.status = 'published'
+    WHERE b.owner_id = ${parentId} AND b.archived_at IS NULL
+    ORDER BY b.title, b.id, c.number, c.id`;
+  return rows.map((r) => ({
+    bookId: r.book_id,
+    bookTitle: r.book_title,
+    subject: r.subject,
+    chapterId: r.chapter_id,
+    chapterNumber: r.number,
+    chapterTitle: r.title,
+    chapterComplete: r.complete,
+    draft: r.draft_version !== null ? { version: r.draft_version, startedAt: r.draft_started! } : null,
+    published:
+      r.pub_version !== null ? { version: r.pub_version, publishedAt: r.pub_at!, takenDown: r.down === true } : null,
+  }));
+}
+
+export interface ParentTeacherPublicationRow {
+  /** For grouping and React keys only; the page never prints it. */
+  childKey: string;
+  childName: string;
+  subject: string;
+  bookId: string;
+  bookTitle: string;
+  /** Whether the viewing parent owns the book (otherwise it is another guardian's book). */
+  ownBook: boolean;
+  chapterId: string;
+  chapterNumber: number;
+  chapterTitle: string;
+  teacherName: string;
+  version: number;
+  publishedAt: Date;
+}
+
+/**
+ * RD-1 parent overview, section B: the teacher publications CURRENT for each child this parent is
+ * an active guardian of, read-only. The rule is the reader's (readChapter for a parent), applied
+ * across books: the child was given the book; the book is the parent's own or published; nothing
+ * archived; the publication is not superseded and not under takedown; the stored content is valid.
+ * A book owned by the child's other guardian is included (PO decision 4, 15 Nov 2026).
+ * Never a draft (drafts have no publication row), never another child, never another family.
+ */
+export async function parentTeacherPublications(
+  sql: Sql,
+  parentId: string,
+): Promise<ParentTeacherPublicationRow[] | null> {
+  if (!UUID.test(parentId) || !(await conceptDiagramsReadable(sql)) || !(await publicationsReadable(sql))) return null;
+  if ((await actorRole(sql, parentId)) !== 'parent') return null;
+  const rows = await sql<
+    Array<{
+      id: string;
+      source_note: string | null;
+      child_id: string;
+      child_name: string;
+      subject: string;
+      book_id: string;
+      book_title: string;
+      own: boolean;
+      chapter_id: string;
+      number: number;
+      title: string;
+      teacher: string;
+      version: number;
+      published_at: Date;
+    }>
+  >`
+    SELECT d.id, d.source_note, k.id AS child_id, k.display_name AS child_name, b.subject, b.id AS book_id,
+           b.title AS book_title, (b.owner_id = ${parentId}) AS own, c.id AS chapter_id, c.number, c.title,
+           a.display_name AS teacher, p.version, p.published_at
+    FROM guardian_links g
+    JOIN accounts k ON k.id = g.student_id
+    JOIN concept_diagram_publications p ON p.student_id = g.student_id AND p.superseded_at IS NULL
+    JOIN chapter_concept_diagrams d ON d.id = p.diagram_id AND d.author_role = 'teacher'
+    JOIN book_chapters c ON c.id = p.chapter_id AND c.archived_at IS NULL AND c.complete
+    JOIN books b ON b.id = c.book_id AND b.archived_at IS NULL
+    JOIN book_children bc ON bc.book_id = b.id AND bc.student_id = g.student_id
+    JOIN accounts a ON a.id = p.author_id
+    WHERE g.parent_id = ${parentId} AND g.status = 'active'
+      AND (b.owner_id = ${parentId} OR b.status = 'published')
+      AND ${notTakenDown(sql)}
+    ORDER BY k.display_name, k.id, b.subject, b.title, b.id, c.number, a.display_name, p.author_id`;
+  const out: ParentTeacherPublicationRow[] = [];
+  for (const r of rows) {
+    if (!(await readable(sql, r))) continue; // the reader would not show it either
+    out.push({
+      childKey: r.child_id,
+      childName: r.child_name,
+      subject: r.subject,
+      bookId: r.book_id,
+      bookTitle: r.book_title,
+      ownBook: r.own,
+      chapterId: r.chapter_id,
+      chapterNumber: r.number,
+      chapterTitle: r.title,
+      teacherName: r.teacher,
+      version: r.version,
+      publishedAt: r.published_at,
+    });
+  }
+  return out;
 }

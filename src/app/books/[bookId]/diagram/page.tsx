@@ -21,7 +21,8 @@ const day = (d: Date) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 
  * RD-1 reader (NEW LOCAL IMPLEMENTATION): the published concept diagrams of one chapter for
  * whoever may read the book (getBookForViewer). Student: the parent's diagram and the teacher
  * publications current for that student, with source labels and a chooser. Parent (owner): their
- * own published diagram, and per child the teachers' publications, read-only. Teacher in scope:
+ * own published diagram, and per child the teachers' publications, read-only. Parent who is a
+ * guardian but not the owner: only the teachers' publications for their own children, read-only. Teacher in scope:
  * the parent's published diagram, read-only. Never drafts, superseded versions or other students'
  * publications (server/conceptDiagrams.readChapter).
  */
@@ -101,26 +102,35 @@ export default async function ChapterDiagramPage({
 
       {viewer.role === 'parent' ? (
         <div className="flex flex-col gap-6">
-          <section className="flex flex-col gap-3">
-            <h2 className="m-0 font-headline text-[22px] font-bold">Your diagram</h2>
-            {reading.parent ? (
-              <ConceptDiagramView
-                content={reading.parent.content}
-                idPrefix="own-diagram"
-                label={`Your concept diagram for ${reading.chapterTitle}`}
-              />
-            ) : (
-              <p className="m-0 text-[15px]">You have not published a concept diagram for this chapter.</p>
-            )}
-            {book.isOwner ? (
-              <Link
-                href={`/parent/content/books/${book.id}/diagram/${reading.chapterId}`}
-                className="self-start font-bold underline"
-              >
-                Write or edit your diagram
-              </Link>
-            ) : null}
-          </section>
+          {/* A guardian who does not own the book has no diagram of their own here, and is not shown
+              the owner's: only what the teachers shared with their child (read only). */}
+          {book.isOwner ? (
+            <section className="flex flex-col gap-3">
+              <h2 className="m-0 font-headline text-[22px] font-bold">Your diagram</h2>
+              {reading.parent ? (
+                <ConceptDiagramView
+                  content={reading.parent.content}
+                  idPrefix="own-diagram"
+                  label={`Your concept diagram for ${reading.chapterTitle}`}
+                />
+              ) : (
+                <p className="m-0 text-[15px]">You have not published a concept diagram for this chapter.</p>
+              )}
+              {book.isOwner ? (
+                <Link
+                  href={`/parent/content/books/${book.id}/diagram/${reading.chapterId}`}
+                  className="self-start font-bold underline"
+                >
+                  Write or edit your diagram
+                </Link>
+              ) : null}
+            </section>
+          ) : null}
+          {!reading.perChild.length ? (
+            <p className="m-0 text-[15px]">
+              No teacher has shared a concept diagram for this chapter with your children.
+            </p>
+          ) : null}
           {reading.perChild.map((c) => (
             <section key={c.childId} className="flex flex-col gap-3">
               <h2 className="m-0 font-headline text-[22px] font-bold">Shared with {c.childName} by their teachers</h2>

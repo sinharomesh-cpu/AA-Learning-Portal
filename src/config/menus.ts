@@ -104,3 +104,10 @@ export const TEACHER_DIAGRAMS_ITEM = {
  * 'content_oversight' permission.
  */
 export const ADMIN_DIAGRAMS_ITEM = { href: '/admin/diagrams', label: 'Concept diagrams', icon: 'history_edu' } as const;
+
+/**
+ * RD-1 concept diagrams (parent overview). NOT part of PARENT_MENU: added by the parent layout
+ * under exactly the Teacher item's conditions (schema installed and matching; never in the sample
+ * preview), after Content repository. PO decision 3, 15 Nov 2026.
+ */
+export const PARENT_DIAGRAMS_ITEM = { href: '/parent/diagrams', label: 'Concept diagrams', icon: 'school' } as const;
