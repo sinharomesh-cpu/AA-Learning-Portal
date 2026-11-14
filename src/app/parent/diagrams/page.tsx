@@ -48,10 +48,14 @@ export default async function ParentDiagramsPage() {
       ? { version: r.published.version, on: day(r.published.publishedAt), takenDown: r.published.takenDown }
       : null,
   }));
+  // Children are grouped by an ordinal, not by their account id: the id is not needed in the page.
+  const childOrdinal = new Map<string, string>();
+  for (const r of teacher ?? [])
+    if (!childOrdinal.has(r.childKey)) childOrdinal.set(r.childKey, `c${childOrdinal.size + 1}`);
   const teacherRows: TeacherRow[] = (teacher ?? []).map((r, i) => ({
-    key: `${r.childKey}-${r.chapterId}-${i}`,
+    key: `t${i}`,
     href: `/books/${r.bookId}/diagram?chapter=${r.chapterId}`,
-    childKey: r.childKey,
+    childKey: childOrdinal.get(r.childKey)!,
     childName: r.childName,
     bookKey: r.bookId,
     bookTitle: r.bookTitle,
