@@ -4,6 +4,7 @@ import { formatLessonTime, localDate } from '@/lib/lessonDisplay';
 import { zoneOffsetMinutes } from '@/lib/localTime';
 import { wallTimeToUtc } from './assignments';
 import { writeAudit } from './auth/audit';
+import { lockChaptersForUse } from './books';
 import type { Db, Sql } from './db/client';
 import { dropLessonReminders } from './lessonReminders';
 import { askForMeetingPermission, purgeMeetingLinks } from './meetingLinks';
@@ -397,6 +398,11 @@ export function plannedChoices(raw: unknown): PlannedChapter[] | null {
 
 /** Inserts planned chapters after the lesson's existing ones (0034 writes the labels and checks them). */
 export async function insertPlanned(tx: Db, lessonId: string, planned: PlannedChapter[], after: number) {
+  // F-2: serialised with a concurrent re-split of the same chapters (see books.lockChaptersForUse).
+  await lockChaptersForUse(
+    tx,
+    planned.map((c) => c.chapterId),
+  );
   for (const [i, c] of planned.entries()) {
     await tx`INSERT INTO lesson_chapters (lesson_id, position, book_chapter_id, source, label, intent)
              VALUES (${lessonId}, ${after + i + 1}, ${c.chapterId}, 'planned', '-', ${c.intent})`;
@@ -450,6 +456,8 @@ export async function requestLesson(
                 ${currency}, ${priceMinor}, ${basis})
         RETURNING id`;
       // TL-1: the chosen chapters or topic, in the same database step (0032 refuses them later).
+      // F-2: serialised with a concurrent re-split of the same chapters (see books.lockChaptersForUse).
+      await lockChaptersForUse(tx, chosen.chapterIds);
       for (const [i, chapterId] of chosen.chapterIds.entries()) {
         await tx`INSERT INTO lesson_chapters (lesson_id, position, book_chapter_id)
                  VALUES (${row!.id}, ${i + 1}, ${chapterId})`;

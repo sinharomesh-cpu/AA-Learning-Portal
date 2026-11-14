@@ -5,6 +5,7 @@ import { AccessDenied } from '@/components/states/AccessDenied';
 import { Wordmark } from '@/components/Wordmark';
 import { SUBJECTS } from '@/fixtures/subjects';
 import { getBookForViewer, noteRefusedBook } from '@/server/books';
+import { chaptersWithDiagrams } from '@/server/conceptDiagrams';
 import { db } from '@/server/db/client';
 import { isDemoMode } from '@/server/demo';
 import { getViewer } from '@/server/session';
@@ -47,6 +48,7 @@ export default async function BookPage({
       </main>
     );
   }
+  const withDiagrams = new Set(await chaptersWithDiagrams(db(), { id: viewer.id, role: viewer.role }, book));
   const [backHref, backLabel] = book.isOwner
     ? [`/parent/content/books/${book.id}`, 'Back to the book page']
     : (BACK[viewer.role] ?? ['/', 'Back']);
@@ -72,6 +74,25 @@ export default async function BookPage({
         chapters={book.chapters}
         initialChapter={typeof raw.chapter === 'string' ? raw.chapter : null}
       />
+      {withDiagrams.size ? (
+        <nav aria-label="Concept diagrams" className="flex flex-col gap-2 rounded-[20px] border border-card-border p-4">
+          <h2 className="m-0 font-headline text-[18px] font-bold">Concept diagrams</h2>
+          <ul className="m-0 flex flex-wrap gap-2 p-0">
+            {book.chapters
+              .filter((c) => withDiagrams.has(c.id))
+              .map((c) => (
+                <li key={c.id} className="list-none">
+                  <a
+                    href={`/books/${book.id}/diagram?chapter=${c.id}`}
+                    className="inline-flex min-h-11 items-center rounded-full border border-primary px-4 font-bold no-underline"
+                  >
+                    {c.number}. {c.title}
+                  </a>
+                </li>
+              ))}
+          </ul>
+        </nav>
+      ) : null}
     </main>
   );
 }

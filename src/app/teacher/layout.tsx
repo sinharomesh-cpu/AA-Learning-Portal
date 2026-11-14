@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react';
 import { AdultShell } from '@/components/shell/AdultShell';
-import { TEACHER_MENU, TEACHER_PENDING_MENU } from '@/config/menus';
+import { TEACHER_DIAGRAMS_ITEM, TEACHER_MENU, TEACHER_PENDING_MENU } from '@/config/menus';
+import { conceptDiagramsOffered } from '@/server/conceptDiagrams';
+import { db } from '@/server/db/client';
+import { isDemoMode } from '@/server/demo';
 import { triggerSignedInMaintenance } from '@/server/notifications/pageLoad';
 import { shellNotifications } from '@/server/notifications/view';
 import { teacherApprovalStatus } from '@/server/teacherProfile';
@@ -15,11 +18,17 @@ export default async function TeacherLayout({ children }: { children: ReactNode 
   const rejected = pending && (await teacherApprovalStatus(viewer.id)) === 'rejected';
   // CR-16 §7.2: the shared sweep and clean-up (not for a not-approved teacher, Q-2).
   if (!rejected) await triggerSignedInMaintenance();
+  // RD-1: the Concept diagrams item appears only where the feature's schema is installed (not in the
+  // sample preview, not before the SQL is approved and applied). Placed after Homework.
+  const diagrams = !pending && !isDemoMode() && (await conceptDiagramsOffered(db()));
+  const menu = diagrams
+    ? TEACHER_MENU.flatMap((m) => (m.href === '/teacher/homework' ? [m, TEACHER_DIAGRAMS_ITEM] : [m]))
+    : TEACHER_MENU;
   return (
     <AdultShell
       role="teacher"
       // While waiting for approval: status and profile only, the rest greyed out (OC-38, M-20).
-      menu={rejected ? [] : pending ? TEACHER_PENDING_MENU : TEACHER_MENU}
+      menu={rejected ? [] : pending ? TEACHER_PENDING_MENU : menu}
       menuNote={pending && !rejected ? 'Other pages open once your profile is approved.' : undefined}
       displayName={viewer.displayName}
       initial={viewer.initial}

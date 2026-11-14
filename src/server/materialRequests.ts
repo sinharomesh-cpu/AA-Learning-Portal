@@ -1,6 +1,7 @@
 import 'server-only';
 import { SUBJECTS, type SubjectId } from '@/fixtures/subjects';
 import { formatLessonTime } from '@/lib/lessonDisplay';
+import { lockChaptersForUse } from './books';
 import type { Db, Sql } from './db/client';
 import { inTx, notify } from './notifications/notify';
 
@@ -361,6 +362,8 @@ export async function shareMaterial(
     return await inTx(sql, async (tx) => {
       const m = await parentRequest(tx, parentId, requestId);
       if (!m) return { ok: false as const, reason: 'not_found' as const };
+      // F-2: serialised with a concurrent re-split of the chapter (see books.lockChaptersForUse).
+      if (chapterId) await lockChaptersForUse(tx, [chapterId]);
       const done = await tx`
         UPDATE material_requests SET status = 'shared', closed_by = 'parent', closed_by_account = ${parentId},
                shared_book_id = ${bookId}, shared_chapter_id = ${chapterId}

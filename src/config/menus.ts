@@ -86,3 +86,14 @@ export const TEACHER_PENDING_MENU: MenuItem[] = [
   { href: '/teacher/profile', label: 'Profile', icon: 'account_circle' },
   ...TEACHER_MENU.filter((item) => item.href !== '/teacher/profile').map((item) => ({ ...item, disabled: true })),
 ];
+
+/**
+ * RD-1 concept diagrams (teacher authoring). NOT part of TEACHER_MENU: the item is added by the
+ * teacher layout only when the concept-diagram schema is installed and matches (never in the sample
+ * preview, never on a database without the approved SQL), so the feature is not shown before release.
+ */
+export const TEACHER_DIAGRAMS_ITEM = {
+  href: '/teacher/diagrams',
+  label: 'Concept diagrams',
+  icon: 'history_edu',
+} as const;

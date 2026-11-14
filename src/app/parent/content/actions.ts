@@ -11,12 +11,14 @@ import {
   discardChapter,
   editChapter,
   finishChapter,
+  type ChapterUse,
   type RangeProblem,
   removeChapterFile,
   setBookChapters,
   setBookStatus,
   startChapter,
 } from '@/server/books';
+import { readBookFormToken, STALE_FORM_MESSAGE, type BookFormKind } from '@/server/bookFormTokens';
 import { db } from '@/server/db/client';
 import { isDemoMode } from '@/server/demo';
 import { getRealSession } from '@/server/session';
@@ -32,6 +34,16 @@ async function parentId(): Promise<string> {
   const real = await getRealSession();
   if (!real || real.session.role !== 'parent') redirect('/sign-in');
   return real.session.accountId;
+}
+
+/**
+ * Rev 5 stale-form protection: the signed token is checked BEFORE anything else (no write, no
+ * audit) for a missing, malformed, tampered, expired, wrong-kind, wrong-book or wrong-parent token;
+ * its revision is then compared inside the book transaction, after the per-book lock.
+ */
+function formRevision(token: unknown, kind: BookFormKind, bookId: string, parent: string) {
+  const t = readBookFormToken(token, { kind, bookId, parentId: parent });
+  return t.ok ? { revision: t.revision } : null;
 }
 
 export type ActionResult<T = object> =
@@ -109,20 +121,41 @@ export async function createCompleteBookAction(input: {
   }
 }
 
+/** Shown when a book change kept clashing with another change at the same moment (40P01/40001). */
+const BOOK_BUSY = 'This book was being changed at the same moment, so nothing was saved. Please try again.';
+
 export async function setBookChaptersAction(
   bookId: string,
   input: { chapters: unknown[]; method: string | null; pageOffset: number | null },
+  formToken?: string,
 ): Promise<ActionResult> {
   const me = await parentId();
-  const r = await setBookChapters(db(), me, bookId, input);
+  const form = formRevision(formToken, 'chapters', bookId, me);
+  if (!form) return { ok: false, message: STALE_FORM_MESSAGE };
+  const r = await setBookChapters(db(), me, bookId, input, new Date(), form);
   if (r.ok) {
     done(bookId);
     return { ok: true };
   }
   if (r.reason === 'chapters')
     return { ok: false, message: rangeText(r.problem, r.index, input.chapters), index: r.index };
+  if (r.reason === 'busy') return { ok: false, message: BOOK_BUSY };
+  if (r.reason === 'stale') return { ok: false, message: STALE_FORM_MESSAGE };
+  if (r.reason === 'in_use') return { ok: false, message: IN_USE_TEXT[r.use] };
   return { ok: false, message: 'This book could not be changed. Reload the page and try again.' };
 }
+
+/** F-2: a re-split that would replace a chapter already in use. Never names other people. */
+const IN_USE_TEXT: Record<ChapterUse, string> = {
+  diagrams:
+    'Nothing was changed: a chapter whose pages would change already has a concept diagram. You can still rename or renumber chapters whose pages stay the same.',
+  lessons:
+    'Nothing was changed: a chapter whose pages would change is part of a lesson. You can still rename or renumber chapters whose pages stay the same.',
+  shares:
+    'Nothing was changed: a chapter whose pages would change was shared for a lesson. You can still rename or renumber chapters whose pages stay the same.',
+  homework:
+    'Nothing was changed: a chapter whose pages would change is used in homework. You can still rename or renumber chapters whose pages stay the same.',
+};
 
 export async function createChapterBookAction(input: {
   title: string;
@@ -218,9 +251,34 @@ export async function discardChapterAction(chapterId: string): Promise<ActionRes
   return { ok: true };
 }
 
-export async function publishBookAction(bookId: string, publish: boolean): Promise<ActionResult> {
+export async function publishBookAction(bookId: string, publish: boolean, formToken?: string): Promise<ActionResult> {
   const me = await parentId();
-  const r = await setBookStatus(db(), me, bookId, { publish });
+  const form = formRevision(formToken, 'publish', bookId, me);
+  if (!form) return { ok: false, message: STALE_FORM_MESSAGE };
+  const r = await setBookStatus(db(), me, bookId, { publish }, new Date(), form);
+  if (r.ok) {
+    done(bookId);
+    return { ok: true };
+  }
+  if (r.reason === 'stale') return { ok: false, message: STALE_FORM_MESSAGE };
+  return {
+    ok: false,
+    message:
+      r.reason === 'invalid'
+        ? 'Choose at least one child, and add at least one chapter, before publishing.'
+        : r.reason === 'busy'
+          ? BOOK_BUSY
+          : 'This book could not be changed. Reload the page and try again.',
+  };
+}
+
+/**
+ * The new-chapters upload flow (board B2) publishes the book it has just added chapters to. It is
+ * not a form rendered from an earlier state of the book page, so it carries no stale-form token.
+ */
+export async function publishAfterChaptersAction(bookId: string): Promise<ActionResult> {
+  const me = await parentId();
+  const r = await setBookStatus(db(), me, bookId, { publish: true });
   if (r.ok) {
     done(bookId);
     return { ok: true };
@@ -230,7 +288,9 @@ export async function publishBookAction(bookId: string, publish: boolean): Promi
     message:
       r.reason === 'invalid'
         ? 'Choose at least one child, and add at least one chapter, before publishing.'
-        : 'This book could not be changed. Reload the page and try again.',
+        : r.reason === 'busy'
+          ? BOOK_BUSY
+          : 'This book could not be changed. Reload the page and try again.',
   };
 }
 
@@ -251,11 +311,23 @@ export async function bookChildrenAction(_: BookFormState, fd: FormData): Promis
   const me = await parentId();
   const bookId = str(fd, 'bookId');
   const childIds = fd.getAll('child').filter((v): v is string => typeof v === 'string');
-  const r = await setBookStatus(db(), me, bookId, {
-    childIds,
-    ...(childIds.length === 0 ? { publish: false } : {}),
-  });
-  if (!r.ok) return { error: 'Choose your own children only.', at: Date.now() };
+  const form = formRevision(fd.get('formToken'), 'children', bookId, me);
+  if (!form) return { error: STALE_FORM_MESSAGE, at: Date.now() };
+  const r = await setBookStatus(
+    db(),
+    me,
+    bookId,
+    { childIds, ...(childIds.length === 0 ? { publish: false } : {}) },
+    new Date(),
+    form,
+  );
+  if (!r.ok) {
+    return {
+      error:
+        r.reason === 'stale' ? STALE_FORM_MESSAGE : r.reason === 'busy' ? BOOK_BUSY : 'Choose your own children only.',
+      at: Date.now(),
+    };
+  }
   done(bookId);
   return {
     notice: childIds.length ? 'Saved.' : 'Saved. With no child chosen, the book is back to draft.',
@@ -267,8 +339,16 @@ export async function archiveBookAction(_: BookFormState, fd: FormData): Promise
   const me = await parentId();
   const bookId = str(fd, 'bookId');
   const restore = str(fd, 'restore') === '1';
-  const r = await setBookStatus(db(), me, bookId, restore ? { restore: true } : { archive: true });
-  if (!r.ok) return { error: 'This book could not be changed.', at: Date.now() };
+  const form = formRevision(fd.get('formToken'), 'archive', bookId, me);
+  if (!form) return { error: STALE_FORM_MESSAGE, at: Date.now() };
+  const r = await setBookStatus(db(), me, bookId, restore ? { restore: true } : { archive: true }, new Date(), form);
+  if (!r.ok) {
+    return {
+      error:
+        r.reason === 'stale' ? STALE_FORM_MESSAGE : r.reason === 'busy' ? BOOK_BUSY : 'This book could not be changed.',
+      at: Date.now(),
+    };
+  }
   done(bookId);
   return { notice: restore ? 'Restored.' : 'Archived. Children and teachers can no longer open it.', at: Date.now() };
 }
@@ -276,17 +356,24 @@ export async function archiveBookAction(_: BookFormState, fd: FormData): Promise
 export async function editChapterAction(_: BookFormState, fd: FormData): Promise<BookFormState> {
   const me = await parentId();
   const bookId = str(fd, 'bookId');
-  const r = await editChapter(db(), me, str(fd, 'chapterId'), {
-    number: str(fd, 'number'),
-    title: str(fd, 'title'),
-    description: str(fd, 'description'),
-  });
+  const form = formRevision(fd.get('formToken'), 'chapter_edit', bookId, me);
+  if (!form) return { error: STALE_FORM_MESSAGE, at: Date.now() };
+  const r = await editChapter(
+    db(),
+    me,
+    str(fd, 'chapterId'),
+    { number: str(fd, 'number'), title: str(fd, 'title'), description: str(fd, 'description') },
+    new Date(),
+    { ...form, bookId },
+  );
   if (!r.ok) {
     return {
       error:
-        r.reason === 'number_taken'
-          ? 'Another chapter already has this number.'
-          : 'Each chapter needs a number (1 to 999) and a title; descriptions up to 500 characters.',
+        r.reason === 'stale'
+          ? STALE_FORM_MESSAGE
+          : r.reason === 'number_taken'
+            ? 'Another chapter already has this number.'
+            : 'Each chapter needs a number (1 to 999) and a title; descriptions up to 500 characters.',
       at: Date.now(),
     };
   }
@@ -297,8 +384,12 @@ export async function editChapterAction(_: BookFormState, fd: FormData): Promise
 export async function archiveChapterAction(_: BookFormState, fd: FormData): Promise<BookFormState> {
   const me = await parentId();
   const bookId = str(fd, 'bookId');
-  const r = await archiveChapter(db(), me, str(fd, 'chapterId'));
-  if (!r.ok) return { error: 'This chapter could not be archived.', at: Date.now() };
+  const form = formRevision(fd.get('formToken'), 'chapter_archive', bookId, me);
+  if (!form) return { error: STALE_FORM_MESSAGE, at: Date.now() };
+  const r = await archiveChapter(db(), me, str(fd, 'chapterId'), new Date(), { ...form, bookId });
+  if (!r.ok) {
+    return { error: r.reason === 'stale' ? STALE_FORM_MESSAGE : 'This chapter could not be archived.', at: Date.now() };
+  }
   done(bookId);
   return { notice: 'Chapter archived.', at: Date.now() };
 }

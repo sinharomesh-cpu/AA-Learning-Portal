@@ -18,7 +18,7 @@ import {
   createChapterBookAction,
   discardChapterAction,
   finishChapterAction,
-  publishBookAction,
+  publishAfterChaptersAction,
   startChapterAction,
 } from '../../actions';
 import type { ChildOption } from '../new/NewBookForm';
@@ -284,7 +284,7 @@ export function ChaptersForm({
       saved += 1;
     }
     if (publish && saved > 0) {
-      const p = await publishBookAction(target, true);
+      const p = await publishAfterChaptersAction(target);
       if (!p.ok) setError(p.message);
     }
     setBusy(false);

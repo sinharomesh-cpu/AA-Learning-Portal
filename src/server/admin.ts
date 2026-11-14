@@ -9,6 +9,7 @@ import { closeLessonsWithoutLink } from './lessons';
 import { parentsToTellOfRejection, revalidateTeacherLinks } from './teacherLinks';
 import { syncListingWithProfile } from './teacherListings';
 import type { Db, Sql } from './db/client';
+import { withConflictRetry } from './db/conflictRetry';
 
 /**
  * Super Admin and Admin tools (WP2-5b; boards M-27, M-28, M-29/60, M-30, 66; OC-21, OC-50).
@@ -676,6 +677,23 @@ export async function decideProfileChange(
   teacherId: string,
   input: { decision: 'approve' | 'decline'; note: string; baseUrl: string },
   now: Date = new Date(),
+): Promise<{ ok: true } | { ok: false; reason: 'note_required' | 'busy' } | Denied | NotFound> {
+  // The whole decision (permission check, then the transaction including revalidateTeacherLinks)
+  // is re-run after 40P01/40001. RD-1: it locks the teacher's account and profile, then every live
+  // link, so it can deadlock with a teacher's concept-diagram write. A failed attempt left no audit,
+  // outbox or notification row; the profile is still waiting, so the re-run decides it once.
+  const r = await withConflictRetry(() => decideProfileChangeOnce(sql, actorId, teacherId, input, now), {
+    label: 'profile change decision',
+  });
+  return r.ok ? r.value : { ok: false, reason: 'busy' };
+}
+
+async function decideProfileChangeOnce(
+  sql: Sql,
+  actorId: string,
+  teacherId: string,
+  input: { decision: 'approve' | 'decline'; note: string; baseUrl: string },
+  now: Date,
 ): Promise<{ ok: true } | { ok: false; reason: 'note_required' } | Denied | NotFound> {
   if (!(await mayAct(sql, actorId, 'teacher_approvals'))) return DENIED;
   if (!UUID.test(teacherId)) return NOT_FOUND;

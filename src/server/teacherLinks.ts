@@ -17,6 +17,7 @@ import { writeAudit } from './auth/audit';
 import { queueEmail } from './auth/outbox';
 import { issueSetPassword } from './auth/setPasswordLink';
 import type { Db, Sql } from './db/client';
+import { withConflictRetry } from './db/conflictRetry';
 import { closeLessonsWithoutLink, type KeepScope } from './lessons';
 import { linkRequestAnswered, linkRequestExpired, linkRequestReceived } from './notifications/events';
 import { inTx } from './notifications/notify';
@@ -556,7 +557,8 @@ export async function addTeacherFromDirectory(
 
 export type UpdateLinksResult =
   | { ok: true; removed: boolean; requested: number }
-  | { ok: false; reason: 'subjects' | 'not_found' | 'not_allowed' }
+  // 'busy': a deadlock or serialization failure on every attempt; nothing was saved.
+  | { ok: false; reason: 'subjects' | 'not_found' | 'not_allowed' | 'busy' }
   | { ok: false; reason: 'wait'; child: string; until: Date };
 
 /**
@@ -575,6 +577,24 @@ export async function updateTeacherLinks(
   baseUrl = '',
 ): Promise<UpdateLinksResult> {
   if (!UUID.test(parentId) || !UUID.test(teacherId)) return { ok: false, reason: 'not_found' };
+  // The whole transaction is re-run after 40P01/40001 (RD-1: it can deadlock with a teacher's
+  // concept-diagram write that holds the same link rows). Every read, lock, wait rule and check
+  // runs again on current data; audit, outbox and notification rows of a failed attempt were
+  // rolled back with it, so each exists once after the attempt that commits.
+  const r = await withConflictRetry(() => updateTeacherLinksTx(sql, parentId, teacherId, children, now, baseUrl), {
+    label: 'teacher links change',
+  });
+  return r.ok ? r.value : { ok: false, reason: 'busy' };
+}
+
+function updateTeacherLinksTx(
+  sql: Sql,
+  parentId: string,
+  teacherId: string,
+  children: ChildSubjects[],
+  now: Date,
+  baseUrl: string,
+): Promise<UpdateLinksResult> {
   return sql.begin(async (tx): Promise<UpdateLinksResult> => {
     const mine = await ownChildren(tx, parentId);
     if (mine.size === 0) return { ok: false, reason: 'not_allowed' };
@@ -650,8 +670,21 @@ export async function removeTeacher(
   parentId: string,
   teacherId: string,
   now: Date = new Date(),
-): Promise<{ ok: true } | { ok: false; reason: 'not_found' }> {
+): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'busy' }> {
   if (!UUID.test(parentId) || !UUID.test(teacherId)) return { ok: false, reason: 'not_found' };
+  // Whole transaction re-run after 40P01/40001, as updateTeacherLinks.
+  const r = await withConflictRetry(() => removeTeacherTx(sql, parentId, teacherId, now), {
+    label: 'teacher removal',
+  });
+  return r.ok ? r.value : { ok: false, reason: 'busy' };
+}
+
+function removeTeacherTx(
+  sql: Sql,
+  parentId: string,
+  teacherId: string,
+  now: Date,
+): Promise<{ ok: true } | { ok: false; reason: 'not_found' }> {
   return sql.begin(async (tx) => {
     const mine = await ownChildren(tx, parentId);
     const live = await tx<Array<{ id: string; student_id: string; status: LiveStatus }>>`

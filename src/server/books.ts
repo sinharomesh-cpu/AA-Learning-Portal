@@ -2,6 +2,8 @@ import 'server-only';
 import { SUBJECT_IDS, type SubjectId } from '@/fixtures/subjects';
 import { writeAudit } from './auth/audit';
 import type { Db, Sql, Tx } from './db/client';
+import { bookRevision } from './bookFormTokens';
+import { withConflictRetry } from './db/conflictRetry';
 import { storeUploadedFile } from './files/pieces';
 import { removeFile, type StoreResult } from './files/store';
 
@@ -38,19 +40,35 @@ const isSubject = (s: string): s is SubjectId => (SUBJECT_IDS as readonly string
 export type TitleOrigin = 'typed' | 'file_name' | 'bookmarks' | 'contents';
 const ORIGINS: TitleOrigin[] = ['typed', 'file_name', 'bookmarks', 'contents'];
 
-async function activeParent(sql: Db, parentId: string): Promise<boolean> {
+async function activeParent(sql: Db, parentId: string, lock = false): Promise<boolean> {
   if (!UUID.test(parentId)) return false;
-  const [row] = await sql`SELECT 1 FROM accounts WHERE id = ${parentId} AND role = 'parent' AND status = 'active'`;
+  // F1-R4: inside a book transaction the row is also locked FOR SHARE, so a suspension cannot commit
+  // between this check and the writes (it waits for this transaction; we read it if it committed first).
+  const [row] = lock
+    ? await sql`SELECT 1 FROM accounts WHERE id = ${parentId} AND role = 'parent' AND status = 'active' FOR SHARE`
+    : await sql`SELECT 1 FROM accounts WHERE id = ${parentId} AND role = 'parent' AND status = 'active'`;
   return Boolean(row);
 }
 
-async function ownChildren(sql: Db, parentId: string, ids: unknown): Promise<string[] | null> {
+/** The shape of a requested child list (no database read): unique ids, at most 20; null if malformed. */
+function childList(ids: unknown): string[] | null {
   if (!Array.isArray(ids)) return null;
   const unique = [...new Set(ids.filter((x): x is string => typeof x === 'string' && UUID.test(x)))];
   if (unique.length !== ids.length || unique.length > 20) return null;
+  return unique;
+}
+
+async function ownChildren(sql: Db, parentId: string, ids: unknown, lock = false): Promise<string[] | null> {
+  const unique = childList(ids);
+  if (!unique) return null;
   if (unique.length === 0) return [];
-  const rows = await sql<Array<{ student_id: string }>>`
-    SELECT student_id FROM guardian_links WHERE parent_id = ${parentId} AND status = 'active' AND student_id IN ${sql(unique)}`;
+  // F1-R4: with `lock`, the guardian links are locked FOR SHARE for the rest of the transaction.
+  const rows = lock
+    ? await sql<Array<{ student_id: string }>>`
+        SELECT student_id FROM guardian_links
+        WHERE parent_id = ${parentId} AND status = 'active' AND student_id IN ${sql(unique)} FOR SHARE`
+    : await sql<Array<{ student_id: string }>>`
+        SELECT student_id FROM guardian_links WHERE parent_id = ${parentId} AND status = 'active' AND student_id IN ${sql(unique)}`;
   return rows.length === unique.length ? unique : null;
 }
 
@@ -242,6 +260,116 @@ async function ownBook(sql: Db, parentId: string, bookId: string): Promise<OwnBo
 export type Simple =
   { ok: true; id?: string } | { ok: false; reason: 'not_found' | 'not_allowed' | 'invalid' | 'children' };
 
+/** A deadlock or serialization failure on every attempt: nothing was saved; the parent can try again. */
+export type Busy = { ok: false; reason: 'busy' };
+const BUSY: Busy = { ok: false, reason: 'busy' };
+
+/** F-2: what stops a re-split from replacing a chapter. Generic categories only (no names, no other family's details). */
+export type ChapterUse = 'diagrams' | 'lessons' | 'shares' | 'homework';
+export type InUse = { ok: false; reason: 'in_use'; use: ChapterUse };
+
+/**
+ * F-2: the first kind of use found for any of these chapters, or null. Fail-closed: a chapter that
+ * is referenced at all is not replaced, live or historical, because an archived chapter can no
+ * longer be opened from that reference (lessons and shared materials keep only their label):
+ *  - concept diagrams: any diagram (draft or released) or per-student publication, any author;
+ *  - lessons: any lesson_chapters row (requested, proposed, confirmed or past);
+ *  - shares: any material request answered with this chapter;
+ *  - homework: any assignment or worksheet that names the chapter.
+ * The caller holds the chapters FOR UPDATE, so no new use can start while this runs.
+ */
+export async function chapterUse(tx: Db, chapterIds: string[]): Promise<ChapterUse | null> {
+  if (!chapterIds.length) return null;
+  const [d] = await tx<Array<{ diagrams: boolean; pubs: boolean }>>`
+    SELECT to_regclass('public.chapter_concept_diagrams') IS NOT NULL AS diagrams,
+           to_regclass('public.concept_diagram_publications') IS NOT NULL AS pubs`;
+  if (d?.diagrams) {
+    const [x] = await tx`SELECT 1 FROM chapter_concept_diagrams WHERE chapter_id = ANY(${chapterIds}::uuid[]) LIMIT 1`;
+    if (x) return 'diagrams';
+  }
+  if (d?.pubs) {
+    const [x] =
+      await tx`SELECT 1 FROM concept_diagram_publications WHERE chapter_id = ANY(${chapterIds}::uuid[]) LIMIT 1`;
+    if (x) return 'diagrams';
+  }
+  const [l] = await tx`SELECT 1 FROM lesson_chapters WHERE book_chapter_id = ANY(${chapterIds}::uuid[]) LIMIT 1`;
+  if (l) return 'lessons';
+  const [m] = await tx`SELECT 1 FROM material_requests WHERE shared_chapter_id = ANY(${chapterIds}::uuid[]) LIMIT 1`;
+  if (m) return 'shares';
+  const [h] = await tx`
+    SELECT 1 WHERE EXISTS (SELECT 1 FROM assignments WHERE book_chapter_id = ANY(${chapterIds}::uuid[]))
+                OR EXISTS (SELECT 1 FROM worksheets WHERE source_chapter_id = ANY(${chapterIds}::uuid[]))`;
+  if (h) return 'homework';
+  return null;
+}
+
+/**
+ * F-2: lesson planning and material sharing lock the chapters they are about to reference, FOR
+ * SHARE, before writing. This conflicts with a re-split's FOR UPDATE, so the two are serialised:
+ * whichever is second sees the other's committed result (the database triggers then refuse an
+ * archived chapter, or the re-split refuses a chapter now in use).
+ */
+export async function lockChaptersForUse(tx: Db, chapterIds: string[]): Promise<void> {
+  const ids = chapterIds.filter((id) => UUID.test(id));
+  if (ids.length) await tx`SELECT 1 FROM book_chapters WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR SHARE`;
+}
+
+/**
+ * F-1 v2 (BA review, 11 Nov 2026): one parent change to a book's children, status or chapters at a
+ * time, per book. A transaction-scoped advisory lock, taken as the FIRST statement of the
+ * transaction, so under READ COMMITTED every later statement reads the state the previous change
+ * committed: two concurrent saves of different child lists end as the second complete list, never
+ * a union. It is an advisory lock, not a row lock: teachers' concept-diagram writes (FOR SHARE on
+ * books, book_children, ...) never take it, so it adds no waiting for teachers and none for them.
+ * Key convention as lessons.ts: hashtextextended('aa_pro.<what>:<id>', 0).
+ */
+async function lockBookChanges(tx: Db, bookId: string): Promise<void> {
+  await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`aa_pro.book_changes:${bookId}`}, 0))`;
+}
+
+/**
+ * F1-R4 (BA review of Rev 3): a serialised book transaction. READ COMMITTED is stated explicitly
+ * rather than inherited, because the serialisation relies on it: under REPEATABLE READ or
+ * SERIALIZABLE the snapshot would be taken by the lock statement BEFORE it waits, and every check
+ * and write after the wait would see the state from before the previous change committed. A
+ * database or role default of another level (ALTER DATABASE/ROLE ... SET default_transaction_isolation)
+ * therefore cannot change this behaviour. The per-book lock is taken first; every permission,
+ * ownership, book-state and child-eligibility check then runs inside the same transaction, on the
+ * state committed before the lock was granted, before any write.
+ */
+function bookTransaction<T>(sql: Sql, bookId: string, run: (tx: Tx) => Promise<T>, form?: FormRevision): Promise<T> {
+  return sql.begin('isolation level read committed', async (tx) => {
+    await lockBookChanges(tx, bookId);
+    // Stale-form protection (Rev 5): the form's revision must be the book's revision now, read
+    // after the per-book lock and before any write or audit (bookFormTokens.ts).
+    const current = await bookRevision(tx, bookId);
+    if (form && form.revision !== current) throw new StaleBookForm();
+    const out = await run(tx);
+    // Every successful change moves the book's revision forward (only under the per-book lock).
+    if (current !== null && (out as { ok?: unknown } | null)?.ok === true) {
+      await tx`INSERT INTO book_revisions (book_id, revision) VALUES (${bookId}, 1)
+               ON CONFLICT (book_id) DO UPDATE SET revision = book_revisions.revision + 1`;
+    }
+    return out;
+  }) as Promise<T>;
+}
+
+/** What a submitted book-page form says it was rendered at (checked token; see bookFormTokens.ts). */
+export interface FormRevision {
+  revision: string | null;
+}
+export type Stale = { ok: false; reason: 'stale' };
+class StaleBookForm extends Error {}
+const STALE: Stale = { ok: false, reason: 'stale' };
+const staleOr = async <T>(p: Promise<T>): Promise<T | Stale> => {
+  try {
+    return await p;
+  } catch (e) {
+    if (e instanceof StaleBookForm) return STALE;
+    throw e;
+  }
+};
+
 /**
  * B-8: choose "Split in Chapters" later for a book used as it is, or change a split book's
  * chapters. Same book, same PDF; the earlier chapters are archived, not deleted.
@@ -252,31 +380,107 @@ export async function setBookChapters(
   bookId: string,
   input: { chapters: unknown; method?: unknown; pageOffset?: unknown },
   now: Date = new Date(),
-): Promise<Simple | { ok: false; reason: 'chapters'; problem: RangeProblem; index: number }> {
-  if (!(await activeParent(sql, parentId))) return { ok: false, reason: 'not_allowed' };
-  const b = await ownBook(sql, parentId, bookId);
-  if (!b || b.archived_at || b.form !== 'single_pdf') return { ok: false, reason: 'not_found' };
-  const r = checkRanges(input.chapters, b.page_count!);
-  if (!r.ok) return { ok: false, reason: 'chapters', problem: r.problem, index: r.index };
-  const offset =
-    input.pageOffset === undefined || input.pageOffset === null || input.pageOffset === ''
-      ? null
-      : int(input.pageOffset);
-  if (offset !== null && !(offset >= 1 && offset <= b.page_count!)) return { ok: false, reason: 'invalid' };
-  const method = ['bookmarks', 'contents', 'manual'].includes(input.method as string)
-    ? (input.method as string)
-    : 'manual';
-  await sql.begin(async (tx) => {
-    await tx`UPDATE book_chapters SET archived_at = ${now} WHERE book_id = ${bookId} AND archived_at IS NULL`;
-    await tx`UPDATE books SET split = 'chapters', method = ${method}, page_offset = ${offset} WHERE id = ${bookId}`;
-    await insertRanges(tx, bookId, r.chapters);
-    await writeAudit(
-      tx,
-      { type: 'BOOK_SPLIT', outcome: 'success', actorId: parentId, details: { bookId, chapters: r.chapters.length } },
-      now,
-    );
-  });
-  return { ok: true };
+  form?: FormRevision,
+): Promise<Simple | Busy | Stale | InUse | { ok: false; reason: 'chapters'; problem: RangeProblem; index: number }> {
+  // Whole operation (checks + transaction) re-run after 40P01/40001; see setBookStatus.
+  const r = await staleOr(
+    withConflictRetry(() => setBookChaptersOnce(sql, parentId, bookId, input, now, form), {
+      label: 'book split',
+    }),
+  );
+  if (!('attempts' in r)) return r; // stale form: nothing written
+  return r.ok ? r.value : BUSY;
+}
+
+async function setBookChaptersOnce(
+  sql: Sql,
+  parentId: string,
+  bookId: string,
+  input: { chapters: unknown; method?: unknown; pageOffset?: unknown },
+  now: Date,
+  form?: FormRevision,
+): Promise<Simple | InUse | { ok: false; reason: 'chapters'; problem: RangeProblem; index: number }> {
+  if (!UUID.test(parentId) || !UUID.test(bookId)) return { ok: false, reason: 'not_found' };
+  type R = Simple | InUse | { ok: false; reason: 'chapters'; problem: RangeProblem; index: number };
+  return bookTransaction(
+    sql,
+    bookId,
+    async (tx): Promise<R> => {
+      // F1-R4: checked after the per-book lock, in this transaction, before any write.
+      if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
+      const b = await ownBook(tx, parentId, bookId);
+      if (!b || b.archived_at || b.form !== 'single_pdf') return { ok: false, reason: 'not_found' };
+      const r = checkRanges(input.chapters, b.page_count!);
+      if (!r.ok) return { ok: false, reason: 'chapters', problem: r.problem, index: r.index };
+      const offset =
+        input.pageOffset === undefined || input.pageOffset === null || input.pageOffset === ''
+          ? null
+          : int(input.pageOffset);
+      if (offset !== null && !(offset >= 1 && offset <= b.page_count!)) return { ok: false, reason: 'invalid' };
+      const method = ['bookmarks', 'contents', 'manual'].includes(input.method as string)
+        ? (input.method as string)
+        : 'manual';
+      // F-2 (RD-1, NEW LOCAL IMPLEMENTATION): chapter identity is kept for an EXACT page-range match;
+      // its number, title and title origin are updated in place. Only the chapters whose range changes
+      // ("affected") are archived and replaced, and only if nothing uses them. The live chapters are
+      // locked FOR UPDATE first, so a concurrent lesson request, material share or concept-diagram
+      // write (each locks the chapter FOR SHARE or FOR KEY SHARE before using it) either commits first
+      // and is seen by the check below, or waits and then finds the chapter archived.
+      const live = await tx<
+        Array<{
+          id: string;
+          number: number;
+          title: string;
+          title_origin: string;
+          first_page: number;
+          last_page: number;
+        }>
+      >`
+      SELECT id, number, title, title_origin, first_page, last_page FROM book_chapters
+      WHERE book_id = ${bookId} AND archived_at IS NULL ORDER BY id FOR UPDATE`;
+      const byRange = new Map(live.map((c) => [`${c.first_page}-${c.last_page}`, c]));
+      const kept = new Map<string, ChapterRange>(); // existing chapter id -> its new number and title
+      const added: ChapterRange[] = [];
+      for (const c of r.chapters) {
+        const same = byRange.get(`${c.firstPage}-${c.lastPage}`);
+        if (same) kept.set(same.id, c);
+        else added.push(c);
+      }
+      const affected = live.filter((c) => !kept.has(c.id)).map((c) => c.id);
+      if (affected.length) {
+        const use = await chapterUse(tx, affected);
+        if (use) return { ok: false, reason: 'in_use', use };
+        await tx`UPDATE book_chapters SET archived_at = ${now} WHERE id = ANY(${affected}::uuid[])`;
+      }
+      await tx`UPDATE books SET split = 'chapters', method = ${method}, page_offset = ${offset} WHERE id = ${bookId}`;
+      // Renumbering can swap numbers, and the live-number index is checked row by row, so the kept
+      // chapters whose number changes step out of the index (archived) for the moment and come back.
+      const renumbered = live.filter((c) => kept.has(c.id) && kept.get(c.id)!.number !== c.number).map((c) => c.id);
+      if (renumbered.length)
+        await tx`UPDATE book_chapters SET archived_at = ${now} WHERE id = ANY(${renumbered}::uuid[])`;
+      for (const c of live) {
+        const n = kept.get(c.id);
+        if (!n) continue;
+        if (n.number !== c.number || n.title !== c.title || n.origin !== c.title_origin || renumbered.includes(c.id)) {
+          await tx`UPDATE book_chapters SET number = ${n.number}, title = ${n.title}, title_origin = ${n.origin}, archived_at = NULL
+                 WHERE id = ${c.id}`;
+        }
+      }
+      await insertRanges(tx, bookId, added);
+      await writeAudit(
+        tx,
+        {
+          type: 'BOOK_SPLIT',
+          outcome: 'success',
+          actorId: parentId,
+          details: { bookId, chapters: r.chapters.length, kept: kept.size, replaced: affected.length },
+        },
+        now,
+      );
+      return { ok: true };
+    },
+    form,
+  );
 }
 
 /** Board B2, step 1: a new book of separate chapters (draft until a chapter is added and published). */
@@ -337,10 +541,16 @@ export async function startChapter(
   }
   await discardStaleChapters(sql, parentId, now);
   try {
-    const [c] = await sql<Array<{ id: string }>>`
-      INSERT INTO book_chapters (book_id, number, title, description, title_origin, complete, created_at)
-      VALUES (${bookId}, ${number}, ${title}, ${description || null}, ${origin}, false, ${now}) RETURNING id`;
-    return { ok: true, chapterId: c!.id };
+    // F1-R4: serialised with the book's other changes; parent and book (not archived) checked again inside.
+    return await bookTransaction(sql, bookId, async (tx): Promise<StartChapterResult> => {
+      if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
+      const again = await ownBook(tx, parentId, bookId);
+      if (!again || again.archived_at || again.form !== 'chapter_files') return { ok: false, reason: 'not_found' };
+      const [c] = await tx<Array<{ id: string }>>`
+        INSERT INTO book_chapters (book_id, number, title, description, title_origin, complete, created_at)
+        VALUES (${bookId}, ${number}, ${title}, ${description || null}, ${origin}, false, ${now}) RETURNING id`;
+      return { ok: true, chapterId: c!.id };
+    });
   } catch (e) {
     if (isUniqueViolation(e)) return { ok: false, reason: 'number_taken' };
     throw e;
@@ -448,11 +658,15 @@ export async function finishChapter(
   now: Date = new Date(),
 ): Promise<FinishChapterResult> {
   if (!(await activeParent(sql, parentId))) return { ok: false, reason: 'not_allowed' };
-  const c = await pendingChapter(sql, parentId, chapterId);
-  if (!c) return { ok: false, reason: 'not_found' };
-  if (!c.files) return { ok: false, reason: 'no_files' };
+  const first = await pendingChapter(sql, parentId, chapterId);
+  if (!first) return { ok: false, reason: 'not_found' };
   const ids = Array.isArray(order) ? order.map(line) : [];
-  return sql.begin(async (tx): Promise<FinishChapterResult> => {
+  // F1-R4: serialised with the book's other changes; parent, book (not archived) and chapter checked again inside.
+  return bookTransaction(sql, first.book_id, async (tx): Promise<FinishChapterResult> => {
+    if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
+    const c = await pendingChapter(tx, parentId, chapterId);
+    if (!c) return { ok: false, reason: 'not_found' };
+    if (!c.files) return { ok: false, reason: 'no_files' };
     const [locked] = await tx`SELECT 1 FROM book_chapters WHERE id = ${chapterId} AND NOT complete FOR UPDATE`;
     if (!locked) return { ok: false, reason: 'not_found' };
     const files = await tx<
@@ -518,7 +732,8 @@ export async function editChapter(
   chapterId: string,
   input: { number: unknown; title: unknown; description?: unknown },
   now: Date = new Date(),
-): Promise<Simple | { ok: false; reason: 'number_taken' }> {
+  form?: FormRevision & { bookId: string },
+): Promise<Simple | Stale | { ok: false; reason: 'number_taken' }> {
   if (!(await activeParent(sql, parentId)) || !UUID.test(chapterId)) return { ok: false, reason: 'not_found' };
   const number = int(input.number);
   const title = line(input.title);
@@ -526,17 +741,29 @@ export async function editChapter(
   if (!(number >= 1 && number <= 999) || !title || title.length > 200 || description.length > 500) {
     return { ok: false, reason: 'invalid' };
   }
+  const bookId = await chapterBook(sql, parentId, chapterId);
+  if (!bookId || (form && form.bookId !== bookId)) return { ok: false, reason: 'not_found' };
   try {
-    const rows = await sql`
-      UPDATE book_chapters c SET number = ${number}, title = ${title}, description = ${description || null},
-        title_origin = CASE WHEN c.title = ${title} THEN c.title_origin ELSE 'typed' END
-      FROM books b WHERE c.id = ${chapterId} AND b.id = c.book_id AND b.owner_id = ${parentId}
-        AND c.archived_at IS NULL AND b.archived_at IS NULL
-      RETURNING c.book_id`;
-    if (!rows.length) return { ok: false, reason: 'not_found' };
-    await sql`UPDATE books SET updated_at = ${now} WHERE id = ${rows[0]!.book_id}`;
-    return { ok: true };
+    // F1-R4: serialised with the book's other changes; the statement's own checks run after the lock.
+    return await bookTransaction(
+      sql,
+      bookId,
+      async (tx): Promise<Simple> => {
+        if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_found' };
+        const rows = await tx`
+        UPDATE book_chapters c SET number = ${number}, title = ${title}, description = ${description || null},
+          title_origin = CASE WHEN c.title = ${title} THEN c.title_origin ELSE 'typed' END
+        FROM books b WHERE c.id = ${chapterId} AND b.id = c.book_id AND b.owner_id = ${parentId}
+          AND c.archived_at IS NULL AND b.archived_at IS NULL
+        RETURNING c.book_id`;
+        if (!rows.length) return { ok: false, reason: 'not_found' };
+        await tx`UPDATE books SET updated_at = ${now} WHERE id = ${bookId}`;
+        return { ok: true };
+      },
+      form,
+    );
   } catch (e) {
+    if (e instanceof StaleBookForm) return STALE;
     if (isUniqueViolation(e)) return { ok: false, reason: 'number_taken' };
     throw e;
   }
@@ -549,36 +776,86 @@ export async function setBookStatus(
   bookId: string,
   change: { publish?: boolean; childIds?: unknown; archive?: boolean; restore?: boolean },
   now: Date = new Date(),
+  form?: FormRevision,
+): Promise<Simple | Busy | Stale> {
+  // The whole operation (parent, ownership and children checks, then the transaction) is re-run
+  // after a deadlock (40P01) or serialization failure (40001): PostgreSQL has rolled the failed
+  // transaction back, so nothing of it remains, and every check runs again on current data.
+  const r = await staleOr(
+    withConflictRetry(() => setBookStatusOnce(sql, parentId, bookId, change, now, form), {
+      label: 'book change',
+    }),
+  );
+  if (!('attempts' in r)) return r; // stale form: nothing written
+  return r.ok ? r.value : BUSY;
+}
+
+async function setBookStatusOnce(
+  sql: Sql,
+  parentId: string,
+  bookId: string,
+  change: { publish?: boolean; childIds?: unknown; archive?: boolean; restore?: boolean },
+  now: Date,
+  form?: FormRevision,
 ): Promise<Simple> {
-  if (!(await activeParent(sql, parentId))) return { ok: false, reason: 'not_allowed' };
-  const b = await ownBook(sql, parentId, bookId);
-  if (!b) return { ok: false, reason: 'not_found' };
-  let children: string[] | null = null;
-  if (change.childIds !== undefined) {
-    children = await ownChildren(sql, parentId, change.childIds);
-    if (!children) return { ok: false, reason: 'children' };
-  }
-  return sql.begin(async (tx): Promise<Simple> => {
-    if (children) {
-      await tx`DELETE FROM book_children WHERE book_id = ${bookId}`;
-      for (const c of children) await tx`INSERT INTO book_children (book_id, student_id) VALUES (${bookId}, ${c})`;
-    }
-    if (change.archive) await tx`UPDATE books SET archived_at = ${now} WHERE id = ${bookId} AND archived_at IS NULL`;
-    if (change.restore) await tx`UPDATE books SET archived_at = NULL WHERE id = ${bookId}`;
-    if (change.publish !== undefined) {
-      if (change.publish) {
-        const [kids] = await tx<
-          Array<{ n: number }>
-        >`SELECT count(*)::int AS n FROM book_children WHERE book_id = ${bookId}`;
-        const [chs] = await tx<Array<{ n: number }>>`
-          SELECT count(*)::int AS n FROM book_chapters WHERE book_id = ${bookId} AND archived_at IS NULL AND complete`;
-        if (!kids!.n || (b.form === 'chapter_files' && !chs!.n)) return { ok: false, reason: 'invalid' };
+  if (!UUID.test(parentId) || !UUID.test(bookId)) return { ok: false, reason: 'not_allowed' };
+  // Only the SHAPE of the request is checked before the transaction; nothing about database state.
+  const requested = change.childIds === undefined ? undefined : childList(change.childIds);
+  if (requested === null) return { ok: false, reason: 'children' };
+  return bookTransaction(
+    sql,
+    bookId,
+    async (tx): Promise<Simple> => {
+      // F1-R4: every check below runs after the per-book lock, in this transaction, on the state
+      // committed before the lock was granted, and before any write. An operation that waited behind
+      // a change that invalidates it (archive, suspension, a revoked guardian link) is refused here
+      // and changes nothing.
+      if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_allowed' };
+      const b = await ownBook(tx, parentId, bookId);
+      if (!b) return { ok: false, reason: 'not_found' };
+      // Archived books: only "restore" (the book page shows no publish, children or chapter forms for
+      // an archived book; Rev 4 makes the server refuse them too; see the proposal, decision R4-1).
+      if (b.archived_at && (change.publish !== undefined || requested !== undefined || change.archive)) {
+        return { ok: false, reason: 'not_found' };
       }
-      await tx`UPDATE books SET status = ${change.publish ? 'published' : 'draft'} WHERE id = ${bookId}`;
-    }
-    await writeAudit(tx, { type: 'BOOK_CHANGED', outcome: 'success', actorId: parentId, details: { bookId } }, now);
-    return { ok: true };
-  });
+      let children: string[] | null = null;
+      if (requested !== undefined) {
+        children = await ownChildren(tx, parentId, requested, true);
+        if (!children) return { ok: false, reason: 'children' };
+      }
+      if (children) {
+        // F-1: change only what changed. A child who stays keeps their existing row untouched, so a
+        // teacher's concurrent concept-diagram write that holds that row (RD-1 authorisation lock) is
+        // neither blocked nor wrongly refused. Removed children lose their row; new children get one
+        // (each still checked by the book_children_check trigger). Serialised per book: the final rows
+        // are one complete requested list.
+        await tx`DELETE FROM book_children
+               WHERE book_id = ${bookId} AND NOT (student_id = ANY(${children}::uuid[]))`;
+        if (children.length) {
+          await tx`INSERT INTO book_children (book_id, student_id)
+                 SELECT ${bookId}, c FROM unnest(${children}::uuid[]) AS c
+                 WHERE NOT EXISTS (SELECT 1 FROM book_children k WHERE k.book_id = ${bookId} AND k.student_id = c)
+                 ON CONFLICT (book_id, student_id) DO NOTHING`;
+        }
+      }
+      if (change.archive) await tx`UPDATE books SET archived_at = ${now} WHERE id = ${bookId} AND archived_at IS NULL`;
+      if (change.restore) await tx`UPDATE books SET archived_at = NULL WHERE id = ${bookId}`;
+      if (change.publish !== undefined) {
+        if (change.publish) {
+          const [kids] = await tx<
+            Array<{ n: number }>
+          >`SELECT count(*)::int AS n FROM book_children WHERE book_id = ${bookId}`;
+          const [chs] = await tx<Array<{ n: number }>>`
+          SELECT count(*)::int AS n FROM book_chapters WHERE book_id = ${bookId} AND archived_at IS NULL AND complete`;
+          if (!kids!.n || (b.form === 'chapter_files' && !chs!.n)) return { ok: false, reason: 'invalid' };
+        }
+        await tx`UPDATE books SET status = ${change.publish ? 'published' : 'draft'} WHERE id = ${bookId}`;
+      }
+      await writeAudit(tx, { type: 'BOOK_CHANGED', outcome: 'success', actorId: parentId, details: { bookId } }, now);
+      return { ok: true };
+    },
+    form,
+  );
 }
 
 /** Archive one chapter (it stays in the PDF, or its files stay stored, until the book goes). */
@@ -587,12 +864,34 @@ export async function archiveChapter(
   parentId: string,
   chapterId: string,
   now: Date = new Date(),
-): Promise<Simple> {
-  if (!(await activeParent(sql, parentId)) || !UUID.test(chapterId)) return { ok: false, reason: 'not_found' };
-  const rows = await sql`
-    UPDATE book_chapters c SET archived_at = ${now} FROM books b
-    WHERE c.id = ${chapterId} AND b.id = c.book_id AND b.owner_id = ${parentId} AND c.archived_at IS NULL RETURNING c.id`;
-  return rows.length ? { ok: true } : { ok: false, reason: 'not_found' };
+  form?: FormRevision & { bookId: string },
+): Promise<Simple | Stale> {
+  if (!UUID.test(parentId) || !UUID.test(chapterId)) return { ok: false, reason: 'not_found' };
+  const bookId = await chapterBook(sql, parentId, chapterId);
+  if (!bookId || (form && form.bookId !== bookId)) return { ok: false, reason: 'not_found' };
+  // F1-R4: serialised with the book's other changes (e.g. a concurrent publish counts chapters).
+  return staleOr(
+    bookTransaction(
+      sql,
+      bookId,
+      async (tx): Promise<Simple> => {
+        if (!(await activeParent(tx, parentId, true))) return { ok: false, reason: 'not_found' };
+        const rows = await tx`
+      UPDATE book_chapters c SET archived_at = ${now} FROM books b
+      WHERE c.id = ${chapterId} AND b.id = c.book_id AND b.owner_id = ${parentId} AND c.archived_at IS NULL RETURNING c.id`;
+        return rows.length ? { ok: true } : { ok: false, reason: 'not_found' };
+      },
+      form,
+    ),
+  );
+}
+
+/** The book of one of the parent's chapters (only to name the per-book lock; checked again inside). */
+async function chapterBook(sql: Db, parentId: string, chapterId: string): Promise<string | null> {
+  const [r] = await sql<Array<{ book_id: string }>>`
+    SELECT c.book_id FROM book_chapters c JOIN books b ON b.id = c.book_id
+    WHERE c.id = ${chapterId} AND b.owner_id = ${parentId}`;
+  return r?.book_id ?? null;
 }
 
 export interface BookChapter {
