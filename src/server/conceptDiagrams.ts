@@ -689,6 +689,34 @@ export async function teacherAuthorableChapters(
     ORDER BY b.title, b.id, c.number`;
 }
 
+/**
+ * RD-1 Teacher dashboard shortcut (PO approval 15 Nov 2026): the fourth row of the "This week"
+ * panel. Shown under exactly the sidebar item's conditions (conceptDiagramsOffered; the caller
+ * never asks in the sample-data mode) and only when the count is above zero.
+ *
+ * The count is the number of chapters on the teacher's own /teacher/diagrams list: the same
+ * function, so the two can never disagree. A chapter counts only while the teacher is active and
+ * approved and has at least one active student link, in the book's subject, to an active student
+ * who was given the published, unarchived book, and the chapter is complete and not archived
+ * (concept_diagram_teacher_scope). The wording is "available": the count says nothing about
+ * whether the teacher already has a diagram for a chapter.
+ */
+export async function teacherDiagramsSummaryRow(
+  sql: Sql,
+  teacherId: string,
+  nowMs = Date.now(),
+): Promise<{ label: string; value: string; href: string; arrow: true } | null> {
+  if (!UUID.test(teacherId) || !(await conceptDiagramsOffered(sql, nowMs))) return null;
+  const count = (await teacherAuthorableChapters(sql, teacherId)).length;
+  if (count === 0) return null;
+  return {
+    label: 'Concept diagrams',
+    value: `${count} ${count === 1 ? 'chapter' : 'chapters'} available`,
+    href: '/teacher/diagrams',
+    arrow: true,
+  };
+}
+
 // ---------------------------------------------------------------- parent overview (lists only)
 
 export interface ParentOwnDiagramRow {

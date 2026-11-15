@@ -133,6 +133,7 @@ function Masthead({ home, now }: { home: TeacherHome; now: Date }) {
                   {row.href ? (
                     <Link href={row.href} aria-label={`${row.label}: ${row.value}`} className="font-bold">
                       {row.value}
+                      {row.arrow ? <span aria-hidden="true"> →</span> : null}
                     </Link>
                   ) : (
                     row.value
