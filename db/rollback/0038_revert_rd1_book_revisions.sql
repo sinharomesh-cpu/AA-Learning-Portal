@@ -1,4 +1,5 @@
--- LOCAL CANDIDATE rollback for rd1_book_revisions.CANDIDATE.sql. NOT APPROVED. One statement.
+-- Revert of migration 0038_rd1_book_revisions.sql. Kept in db/rollback; used only with written approval,
+-- copied into db/migrations under the next number above the highest applied migration (never a reserved lower number). One statement.
 -- Revisions carry no user content; dropping them only resets stale-form protection.
 DO $rollback$
 BEGIN

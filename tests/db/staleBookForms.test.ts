@@ -1,21 +1,19 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RD1_BOOK_REVISIONS_SQL } from './rd1Sql';
+import { WITHOUT_RD1 } from './rd1Sql';
 import { bookRevision } from '@/server/bookFormTokens';
 import { editChapter, setBookChapters, setBookStatus } from '@/server/books';
 import { singlePdfBook } from './bookFixtures';
 import { createAdult, createChild } from './helpers';
-import { freshDatabase, type Pg } from './concurrency';
+import { freshDatabase, withoutRd1, type Pg } from './concurrency';
 
 /**
  * Rev 5 stale-form protection, revision part (NEW LOCAL IMPLEMENTATION): with the local candidate
- * book_revisions table (AA_RD1_BOOK_REVISIONS_SQL), every successful book change moves the revision
+ * book_revisions table (migration 0038), every successful book change moves the revision
  * forward under the per-book lock; a form rendered at an older revision is refused inside the
  * transaction, before any write or audit; A -> B -> A is stale. Without the table nothing changes
  * for existing behaviour. Synthetic data only.
  */
-const REV = RD1_BOOK_REVISIONS_SQL;
-
 beforeAll(() => {
   process.env.AUTH_SECRET = randomBytes(32).toString('hex');
 });
@@ -38,11 +36,11 @@ const state = async (sql: Pg, book: string, parent: string) =>
         (SELECT count(*) FROM audit_events WHERE actor_id = ${parent}))) AS h`
   )[0]!.h;
 
-describe.skipIf(REV.length === 0)('stale book forms with the book_revisions candidate', () => {
+describe('stale book forms with the book_revisions candidate', () => {
   let db: Awaited<ReturnType<typeof freshDatabase>>;
   let sql: Pg;
   beforeAll(async () => {
-    db = await freshDatabase('stale', REV);
+    db = await freshDatabase('stale');
     sql = db.sql;
   });
   afterAll(async () => db?.drop());
@@ -121,7 +119,7 @@ describe('without the book_revisions candidate: protected changes fail closed (Q
   let db: Awaited<ReturnType<typeof freshDatabase>>;
   let sql: Pg;
   beforeAll(async () => {
-    db = await freshDatabase('nostale');
+    db = await withoutRd1('nostale', WITHOUT_RD1);
     sql = db.sql;
   });
   afterAll(async () => db?.drop());

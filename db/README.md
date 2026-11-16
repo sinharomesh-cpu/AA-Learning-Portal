@@ -57,4 +57,5 @@ book's subject (view only, no download). Never administrators (W-5).
 The runner never runs a migration backwards and refuses a changed or removed one. Each larger
 migration therefore has a prepared revert in `db/rollback/`, tested on a throw-away database
 (`tests/db/m3Rollback.test.ts`, `tests/db/m6Rollback.test.ts`; revert M6 before M3). It is used only with the owner's written approval, by copying
-it into `db/migrations` under the next free number. It deletes the records the migration added.
+it into `db/migrations` under the next number above the highest applied migration (never a reserved
+lower number). It deletes the records the migration added.

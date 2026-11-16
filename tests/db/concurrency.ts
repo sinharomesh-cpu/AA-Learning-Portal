@@ -39,6 +39,12 @@ export async function freshDatabase(prefix: string, extraSql: string[] = []) {
 }
 
 /**
+ * A fresh, migrated database with part or all of RD-1 removed again: the given revert files from
+ * db/rollback (see ./rd1Sql) are applied after the migrations, in the order given.
+ */
+export const withoutRd1 = (prefix: string, reverts: string[]) => freshDatabase(prefix, reverts);
+
+/**
  * A connection pool for one actor, recognisable in pg_stat_activity by its application_name.
  * `deadlockTimeout` (superuser setting; the local and CI test servers connect as postgres) decides
  * which session of a deadlock detects it, and so which one PostgreSQL aborts: the one whose

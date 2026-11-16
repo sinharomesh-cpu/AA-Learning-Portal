@@ -12,9 +12,9 @@ import {
 import { restoreDiagram, takeDownDiagram } from '@/server/conceptDiagramOversight';
 import { removeTeacher } from '@/server/teacherLinks';
 import type { DiagramContent } from '@/lib/conceptDiagram';
-import { freshDatabase, type Pg } from './concurrency';
+import { freshDatabase, withoutRd1, type Pg } from './concurrency';
 import { activeLink, createAdult, createChild } from './helpers';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
+import { WITHOUT_RD1_DIAGRAMS } from './rd1Sql';
 
 /**
  * RD-1 Parent overview (/parent/diagrams), PO approval of 15 Nov 2026: the two list functions and
@@ -28,8 +28,7 @@ import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 beforeAll(async () => {
-  if (!RD1_DUAL_AUTHOR_SQL.length) return;
-  db = await freshDatabase('rd1parent', RD1_DUAL_AUTHOR_SQL);
+  db = await freshDatabase('rd1parent');
   sql = db.sql;
 });
 afterAll(async () => db?.drop());
@@ -161,7 +160,7 @@ const diagramOf = async (author: string, chapter: string, version: number) =>
       WHERE author_id = ${author} AND chapter_id = ${chapter} AND version = ${version}`
   )[0]!.id;
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Parent overview, section A: my concept diagrams', () => {
+describe('Parent overview, section A: my concept diagrams', () => {
   let w: W;
   beforeAll(async () => {
     w = await world();
@@ -261,7 +260,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Parent overview, section A: m
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Parent overview, section B: from the children’s teachers', () => {
+describe('Parent overview, section B: from the children’s teachers', () => {
   let w: W;
   beforeAll(async () => {
     w = await world();
@@ -423,7 +422,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Parent overview, section B: f
 
 describe('Parent overview without the RD-1 schema', () => {
   it('both lists are unavailable (null), not empty and not an error', async () => {
-    const d = await freshDatabase('rd1parent0', []);
+    const d = await withoutRd1('rd1parent0', WITHOUT_RD1_DIAGRAMS);
     try {
       const p = await createAdult(d.sql, 'parent');
       expect(await parentOwnDiagramOverview(d.sql, p)).toBeNull();

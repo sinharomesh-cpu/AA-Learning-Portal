@@ -1,16 +1,16 @@
--- LOCAL CANDIDATE v8 (14 Nov 2026): RD-1 Concept Diagram, DUAL AUTHOR (Parent and Teacher) with
--- per-student publication history and controlled takedown. NOT A MIGRATION: no number, not in
--- db/migrations, applied only to throw-away local databases by tests. The exact text and checksum
--- need Product Owner approval before it is numbered.
+-- Migration 0039 (RD-1, revision v8 of 14 Nov 2026): Concept Diagram, DUAL AUTHOR (Parent and
+-- Teacher) with per-student publication history and controlled takedown.
+-- Revert: db/rollback/0039_revert_rd1a_concept_diagrams.sql.
+-- Size limits (D1): migration 0040. Admin oversight permission: migration 0041.
 --
 -- Product Owner decisions this file implements (all ACCEPTED; recorded in the RD-1 Final
 -- Implementation Brief, 13 Nov 2026, and the PO direction of 14 Nov 2026):
 --  D1  Size limits of 40 concepts and 40 links, as configuration that can change without touching
---      this file: rd1a_concept_diagram_limits.CANDIDATE.sql. Option A: without that configuration
+--      this file: migration 0040_rd1a_concept_diagram_limits.sql. Option A: without that configuration
 --      published diagrams stay readable, and creating, editing and publishing are refused.
 --  D2  Version numbers are never reused, even after a draft is discarded ([V7]).
 --  D3  The rollback refuses, changing nothing, once any diagram, series, publication or takedown
---      row exists: rd1a_concept_diagrams_rollback.CANDIDATE_v8.sql.
+--      row exists: db/rollback/0039_revert_rd1a_concept_diagrams.sql.
 --  M3  One shared teacher series per chapter with per-student publication rows; publishing to one
 --      student never supersedes another student's publication.
 --  A draft whose author loses authorisation is KEPT and hidden; it resumes only when the author is
@@ -87,10 +87,8 @@
 --     with them (by cascade) the books' chapters, diagrams and publications, as for every other
 --     chapter page today.
 --
--- RD-1A DRAFT (local, NOT a migration). No number is assigned and this file is outside
--- db/migrations, so no migration run, gate or checksum sees it. For the owner's SQL review only;
--- never applied to a shared database without a separate approval. Tested on throw-away
--- databases by tests/db/rd1aConceptDiagrams.test.ts.
+-- RD-1A schema. Tested on throw-away databases by tests/db/rd1ConceptDiagrams.test.ts and the
+-- other tests/db/rd1*.test.ts files.
 --
 -- Concept Diagram (§11, owner direction 31 Oct 2026: parent-authored v1). A parent who owns a book
 -- writes a structured diagram for one of its chapters, reviews it and publishes it. Board, grade
@@ -314,7 +312,7 @@ CREATE TABLE concept_links (
 );
 
 -- Size limits that keep a diagram readable on a phone (D1, accepted: 40 concepts, 40 links).
--- [V4] concept_diagram_limits() is NOT defined here: see rd1a_concept_diagram_limits.CANDIDATE.sql.
+-- [V4] concept_diagram_limits() is NOT defined here: see migration 0040_rd1a_concept_diagram_limits.sql.
 -- concept_diagram_problem refuses to publish while it is missing (fail-closed, D1 Option A).
 
 -- ---------------------------------------------------------------- diagrams
@@ -728,7 +726,7 @@ CREATE TRIGGER book_chapters_keep_teacher_diagrams BEFORE DELETE ON book_chapter
 -- hides a version from every reader while it has an active takedown; the author still sees it,
 -- marked as taken down. Who may do this is checked here as well as in the application: the active
 -- Super Admin, or an active Admin holding the 'content_oversight' permission
--- (rd1_admin_content_oversight.CANDIDATE.sql; without that file only the Super Admin can).
+-- (migration 0041_rd1_admin_content_oversight.sql; without it only the Super Admin can).
 CREATE TABLE concept_diagram_takedowns (
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   diagram_id     uuid NOT NULL REFERENCES chapter_concept_diagrams (id) ON DELETE CASCADE,

@@ -13,7 +13,6 @@ import type { DiagramContent } from '@/lib/conceptDiagram';
 import { singlePdfBook } from './bookFixtures';
 import { actor, freshDatabase, settle, untilWaiting, type Pg } from './concurrency';
 import { activeLink, createAdult, createChild, uniq } from './helpers';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
 
 /**
  * L-1 and L-2 (PO instructions of 14 Nov 2026), candidate v8. Synthetic data; throw-away database.
@@ -25,14 +24,11 @@ import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
  *      the same rule as an F-2 re-split: any concept diagram or publication (parent or teacher,
  *      draft or released), any lesson reference (live or historical), a shared material, homework.
  */
-const FILES = RD1_DUAL_AUTHOR_SQL;
-
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 let url = '';
 beforeAll(async () => {
-  if (!FILES.length) return;
-  db = await freshDatabase('rd1guard', FILES);
+  db = await freshDatabase('rd1guard');
   sql = db.sql;
   url = db.url;
 });
@@ -115,7 +111,7 @@ const chapterBook = async (parent: string) =>
       VALUES (${parent}, 'Chapter book (sample)', 'science', 'chapter_files') RETURNING id`
   )[0]!.id;
 
-describe.skipIf(FILES.length === 0)('L-1: an unfinished chapter with a concept diagram is never cleaned up', () => {
+describe('L-1: an unfinished chapter with a concept diagram is never cleaned up', () => {
   it('automatic clean-up (older than two hours) skips it; chapters without a diagram are still removed', async () => {
     const f = await family();
     const book = await chapterBook(f.parent);
@@ -270,7 +266,7 @@ describe.skipIf(FILES.length === 0)('L-1: an unfinished chapter with a concept d
   });
 });
 
-describe.skipIf(FILES.length === 0)('L-2: the single-chapter archive refuses a chapter that is in use', () => {
+describe('L-2: the single-chapter archive refuses a chapter that is in use', () => {
   const refused = async (f: F, chapter: string, use: string) => {
     const before = await rows(chapter);
     expect(await archiveChapter(sql, f.parent, chapter)).toEqual({ ok: false, reason: 'in_use', use });

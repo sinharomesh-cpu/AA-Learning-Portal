@@ -1,5 +1,5 @@
--- LOCAL CANDIDATE (13 Nov 2026, NEW LOCAL IMPLEMENTATION). NOT APPROVED; local disposable
--- databases only; no migration number; not in db/migrations.
+-- Migration 0038 (RD-1, written 13 Nov 2026): per-book revision for stale-form protection.
+-- Revert: db/rollback/0038_revert_rd1_book_revisions.sql.
 -- Stale-form protection (accepted PO decision, Rev 5): a monotonic, server-side revision per book,
 -- advanced by every successful book change made in the per-book transaction (publish, children,
 -- archive/restore, chapter split, chapter start/finish/edit/archive), in the same transaction and

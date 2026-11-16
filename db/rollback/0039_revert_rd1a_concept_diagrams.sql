@@ -1,5 +1,6 @@
--- LOCAL CANDIDATE v8 rollback (14 Nov 2026) for rd1a_concept_diagrams.CANDIDATE_v8.sql (and the
--- separate D1 limits configuration, if applied). NOT A MIGRATION; needs Product Owner approval.
+-- Revert (v8, 14 Nov 2026) of migration 0039_rd1a_concept_diagrams.sql (and of the D1 limits,
+-- migration 0040, if still present). Kept in db/rollback; used only with written approval, copied into
+-- db/migrations under the next number above the highest applied migration (never a reserved lower number).
 -- D3 (ACCEPTED PO decision): the rollback refuses, changing nothing, once any diagram, series,
 -- publication or takedown row exists; after first use the recovery path is a reviewed forward fix.
 -- [V8] + the takedown table, trigger and functions; header corrected (D3 was described as proposed).
@@ -7,7 +8,7 @@
 --
 -- [V4] BA review of Rev 3 (9 Nov 2026, §5): compatibility with the project's own tooling.
 -- The project never runs SQL by hand: a rollback is approved, copied into db/migrations under the
--- next free number and applied by scripts/db-migrate.mjs, which runs each file with postgres.js
+-- next number above the highest applied migration and applied by scripts/db-migrate.mjs, which runs each file with postgres.js
 -- inside ITS OWN transaction (db/README.md "Rollbacks"). Rollback v3 could not run there at all:
 -- its `\set` line is psql-only and postgres.js refuses BEGIN/COMMIT inside a file.
 --

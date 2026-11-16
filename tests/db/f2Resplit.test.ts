@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
 import { setBookChapters } from '@/server/books';
 import { requestLesson } from '@/server/lessons';
 import { CHAPTERS, singlePdfBook } from './bookFixtures';
@@ -14,13 +13,11 @@ import { actor, freshDatabase, settle, untilWaiting, type Pg } from './concurren
  * requests and material shares lock the chapter FOR SHARE first, so a concurrent re-split and lesson
  * request are serialised (multi-session tests, observed lock states). Synthetic data only.
  */
-const FILES = RD1_DUAL_AUTHOR_SQL;
-
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 let url = '';
 beforeAll(async () => {
-  db = await freshDatabase('f2', FILES);
+  db = await freshDatabase('f2');
   sql = db.sql;
   url = db.url;
 });
@@ -146,21 +143,18 @@ describe('F-2: chapter identity on re-split', () => {
     expect(await fingerprint(f.book)).toBe(before);
   });
 
-  it.skipIf(FILES.length === 0)(
-    'a chapter with any concept diagram (even an unpublished draft) is not replaced',
-    async () => {
-      const f = await family();
-      const [c1] = await live(f.book);
-      await sql`SELECT concept_diagram_new_draft(${c1!.id}, ${f.parent})`;
-      const before = await fingerprint(f.book);
-      expect(await split(sql, f, [{ number: 1, title: 'All', firstPage: 3, lastPage: 20, origin: 'typed' }])).toEqual({
-        ok: false,
-        reason: 'in_use',
-        use: 'diagrams',
-      });
-      expect(await fingerprint(f.book)).toBe(before);
-    },
-  );
+  it('a chapter with any concept diagram (even an unpublished draft) is not replaced', async () => {
+    const f = await family();
+    const [c1] = await live(f.book);
+    await sql`SELECT concept_diagram_new_draft(${c1!.id}, ${f.parent})`;
+    const before = await fingerprint(f.book);
+    expect(await split(sql, f, [{ number: 1, title: 'All', firstPage: 3, lastPage: 20, origin: 'typed' }])).toEqual({
+      ok: false,
+      reason: 'in_use',
+      use: 'diagrams',
+    });
+    expect(await fingerprint(f.book)).toBe(before);
+  });
 });
 
 describe('F-2: re-split vs lesson request (compatible locks, genuine sessions)', () => {

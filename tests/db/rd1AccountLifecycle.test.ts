@@ -1,7 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
 import { publish, readChapter, saveDraft, startDraft } from '@/server/conceptDiagrams';
 import type { DiagramContent } from '@/lib/conceptDiagram';
 import { activeLink, createAdult, createChild } from './helpers';
@@ -18,13 +17,10 @@ import { freshDatabase, type Pg } from './concurrency';
  * never be hard-deleted (audit is append-only), which would hide what the RD-1 schema itself does.
  * That platform rule is tested separately below. Synthetic data only; throw-away database.
  */
-const FILES = RD1_DUAL_AUTHOR_SQL;
-
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 beforeAll(async () => {
-  if (!FILES.length) return;
-  db = await freshDatabase('rd1life', FILES);
+  db = await freshDatabase('rd1life');
   sql = db.sql;
 });
 afterAll(async () => db?.drop());
@@ -125,7 +121,7 @@ const remove = (id: string) =>
     (e: { code?: string; message: string; constraint_name?: string }) => e,
   );
 
-describe.skipIf(FILES.length === 0)('RD-1 account lifecycle: hard delete at the database', () => {
+describe('RD-1 account lifecycle: hard delete at the database', () => {
   it("PARENT with a teacher's PUBLISHED diagram on their chapter: refused by the chapter guard; nothing removed", async () => {
     const w = await world();
     await parentPublishes(w.parent, w.ch, 'Parent v1');
@@ -226,125 +222,119 @@ describe.skipIf(FILES.length === 0)('RD-1 account lifecycle: hard delete at the 
   });
 });
 
-describe.skipIf(FILES.length === 0)(
-  'RD-1 account lifecycle: the platform rule that already blocks hard deletes',
-  () => {
-    it('any account that appears in audit_events (as actor OR subject) cannot be hard-deleted: audit is append-only', async () => {
-      const w = await world();
-      // Through the application, so audit rows exist: the parent and both teachers as actors, the students as subjects.
-      await startDraft(sql, w.parent, w.ch);
-      await saveDraft(sql, w.parent, w.ch, content('Parent v1'));
-      expect((await publish(sql, w.parent, w.ch)).ok).toBe(true);
-      await startDraft(sql, w.tA, w.ch);
-      await saveDraft(sql, w.tA, w.ch, content('Teacher A v1'));
-      expect(await publish(sql, w.tA, w.ch)).toMatchObject({ ok: true, value: { recipients: 2 } });
-      const before = await snapshot(w.ch);
-      for (const [who, id] of [
-        ['parent', w.parent],
-        ['teacher', w.tA],
-        ['student a', w.a],
-        ['student b', w.b],
-      ] as const) {
-        expect(await audited(id), who).toBe(true);
-        const e = await remove(id);
-        expect(e, who).not.toBeNull();
-        // Either the RD-1 guard / foreign key fires first, or the audit rule does; in every case: refused.
-        expect(['23001', '23503', 'P0001'], `${who}: ${e!.code} ${e!.message}`).toContain(e!.code);
-        expect(await exists(id), who).toBe(true);
-      }
-      // The student case is the pure audit rule (nothing in RD-1 would refuse a student):
-      const s = await remove(w.a);
-      expect(s).toMatchObject({ code: 'P0001' });
-      expect(s!.message).toMatch(/audit_events is append-only/);
-      expect(await snapshot(w.ch)).toBe(before);
-    });
-  },
-);
+describe('RD-1 account lifecycle: the platform rule that already blocks hard deletes', () => {
+  it('any account that appears in audit_events (as actor OR subject) cannot be hard-deleted: audit is append-only', async () => {
+    const w = await world();
+    // Through the application, so audit rows exist: the parent and both teachers as actors, the students as subjects.
+    await startDraft(sql, w.parent, w.ch);
+    await saveDraft(sql, w.parent, w.ch, content('Parent v1'));
+    expect((await publish(sql, w.parent, w.ch)).ok).toBe(true);
+    await startDraft(sql, w.tA, w.ch);
+    await saveDraft(sql, w.tA, w.ch, content('Teacher A v1'));
+    expect(await publish(sql, w.tA, w.ch)).toMatchObject({ ok: true, value: { recipients: 2 } });
+    const before = await snapshot(w.ch);
+    for (const [who, id] of [
+      ['parent', w.parent],
+      ['teacher', w.tA],
+      ['student a', w.a],
+      ['student b', w.b],
+    ] as const) {
+      expect(await audited(id), who).toBe(true);
+      const e = await remove(id);
+      expect(e, who).not.toBeNull();
+      // Either the RD-1 guard / foreign key fires first, or the audit rule does; in every case: refused.
+      expect(['23001', '23503', 'P0001'], `${who}: ${e!.code} ${e!.message}`).toContain(e!.code);
+      expect(await exists(id), who).toBe(true);
+    }
+    // The student case is the pure audit rule (nothing in RD-1 would refuse a student):
+    const s = await remove(w.a);
+    expect(s).toMatchObject({ code: 'P0001' });
+    expect(s!.message).toMatch(/audit_events is append-only/);
+    expect(await snapshot(w.ch)).toBe(before);
+  });
+});
 
-describe.skipIf(FILES.length === 0)(
-  "RD-1 account lifecycle: deactivation and unlinking (the application's only removal paths)",
-  () => {
-    it('deactivating the teacher, the parent or a student removes nothing; students keep their publications', async () => {
-      const w = await world();
-      await parentPublishes(w.parent, w.ch, 'Parent v1');
-      await teacherPublishes(w, w.tA, [w.a, w.b], 'Teacher A v1');
-      const before = await snapshot(w.ch);
-      const view = { id: w.book, title: '', isOwner: false, chapters: [{ id: w.ch, title: 'Plants (sample)' }] };
-      await sql`UPDATE accounts SET status = 'deactivated' WHERE id = ${w.tA}`;
-      expect(await snapshot(w.ch)).toBe(before);
-      expect(
-        (await readChapter(sql, { id: w.a, role: 'student' }, view, w.ch))!.teachers.map((t) => t.version),
-      ).toEqual([1]);
-      expect(await startDraft(sql, w.tA, w.ch)).toMatchObject({ ok: false, error: 'not_found' }); // no authoring while deactivated
-      await sql`UPDATE accounts SET status = 'deactivated' WHERE id IN (${w.parent}, ${w.b})`;
-      expect(await snapshot(w.ch)).toBe(before);
-      await sql`UPDATE teacher_student_links SET status = 'removed', removed_at = now() WHERE teacher_id = ${w.tA}`;
-      expect(await snapshot(w.ch)).toBe(before);
-    });
+describe("RD-1 account lifecycle: deactivation and unlinking (the application's only removal paths)", () => {
+  it('deactivating the teacher, the parent or a student removes nothing; students keep their publications', async () => {
+    const w = await world();
+    await parentPublishes(w.parent, w.ch, 'Parent v1');
+    await teacherPublishes(w, w.tA, [w.a, w.b], 'Teacher A v1');
+    const before = await snapshot(w.ch);
+    const view = { id: w.book, title: '', isOwner: false, chapters: [{ id: w.ch, title: 'Plants (sample)' }] };
+    await sql`UPDATE accounts SET status = 'deactivated' WHERE id = ${w.tA}`;
+    expect(await snapshot(w.ch)).toBe(before);
+    expect((await readChapter(sql, { id: w.a, role: 'student' }, view, w.ch))!.teachers.map((t) => t.version)).toEqual([
+      1,
+    ]);
+    expect(await startDraft(sql, w.tA, w.ch)).toMatchObject({ ok: false, error: 'not_found' }); // no authoring while deactivated
+    await sql`UPDATE accounts SET status = 'deactivated' WHERE id IN (${w.parent}, ${w.b})`;
+    expect(await snapshot(w.ch)).toBe(before);
+    await sql`UPDATE teacher_student_links SET status = 'removed', removed_at = now() WHERE teacher_id = ${w.tA}`;
+    expect(await snapshot(w.ch)).toBe(before);
+  });
 
-    it('the application never hard-deletes an account or a book; the ONLY chapter delete is an unfinished (incomplete) chapter', async () => {
-      const root = path.resolve(__dirname, '../../src');
-      const hits: string[] = [];
-      const walk = async (dir: string): Promise<void> => {
-        for (const e of await readdir(dir, { withFileTypes: true })) {
-          const p = path.join(dir, e.name);
-          if (e.isDirectory()) await walk(p);
-          else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) {
-            const text = await readFile(p, 'utf8');
-            for (const m of text.matchAll(/DELETE\s+FROM\s+(?:public\.)?(accounts|books|book_chapters)\b[^`]*/gi)) {
-              hits.push(`${path.relative(root, p)}: ${m[0].replace(/\s+/g, ' ').trim()}`);
-            }
+  it('the application never hard-deletes an account or a book; the ONLY chapter delete is an unfinished (incomplete) chapter', async () => {
+    const root = path.resolve(__dirname, '../../src');
+    const hits: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      for (const e of await readdir(dir, { withFileTypes: true })) {
+        const p = path.join(dir, e.name);
+        if (e.isDirectory()) await walk(p);
+        else if (/\.(ts|tsx)$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) {
+          const text = await readFile(p, 'utf8');
+          for (const m of text.matchAll(/DELETE\s+FROM\s+(?:public\.)?(accounts|books|book_chapters)\b[^`]*/gi)) {
+            hits.push(`${path.relative(root, p)}: ${m[0].replace(/\s+/g, ' ').trim()}`);
           }
         }
-      };
-      await walk(root);
-      expect(hits).toEqual(['server/books.ts: DELETE FROM book_chapters WHERE id = ${chapterId} AND NOT complete']);
-    });
+      }
+    };
+    await walk(root);
+    expect(hits).toEqual(['server/books.ts: DELETE FROM book_chapters WHERE id = ${chapterId} AND NOT complete']);
+  });
 
-    it("L-1 fixed: an unfinished chapter that has the parent's draft is kept by both clean-up paths, with its series and version counter", async () => {
-      const { discardChapter, discardStaleChapters } = await import('@/server/books');
-      const w = await world();
-      const mk = async (n: number) =>
-        (
-          await sql<{ id: string }[]>`
+  it("L-1 fixed: an unfinished chapter that has the parent's draft is kept by both clean-up paths, with its series and version counter", async () => {
+    const { discardChapter, discardStaleChapters } = await import('@/server/books');
+    const w = await world();
+    const mk = async (n: number) =>
+      (
+        await sql<{ id: string }[]>`
             INSERT INTO book_chapters (book_id, number, title, complete, created_at)
             VALUES (${w.book}, ${n}, ${`Unfinished ${n} (sample)`}, false, now() - interval '3 hours') RETURNING id`
-        )[0]!.id;
-      const withDraft = await mk(2);
-      const plain = await mk(3);
-      expect(await startDraft(sql, w.parent, withDraft)).toEqual({ ok: true, value: { version: 1 } });
-      const before = await snapshot(withDraft);
-      // By hand: refused, nothing removed.
-      expect(await discardChapter(sql, w.parent, withDraft)).toEqual({ ok: false, reason: 'has_diagram' });
-      // Automatic (older than two hours): the chapter with a diagram is skipped; the plain one goes.
-      expect(await discardStaleChapters(sql, w.parent)).toBe(1);
-      expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${withDraft}`).length).toBe(1);
-      expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${plain}`).length).toBe(0);
-      expect(await snapshot(withDraft)).toBe(before);
-      expect(
-        (await sql`SELECT last_version FROM concept_diagram_series WHERE chapter_id = ${withDraft}`)[0]!.last_version,
-      ).toBe(1);
-      // After the parent explicitly discards the diagram, the unfinished chapter can be discarded.
-      const { discardDraft } = await import('@/server/conceptDiagrams');
-      expect((await discardDraft(sql, w.parent, withDraft)).ok).toBe(true);
-      expect(await discardChapter(sql, w.parent, withDraft)).toEqual({ ok: true });
-      expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${withDraft}`).length).toBe(0);
-    });
+      )[0]!.id;
+    const withDraft = await mk(2);
+    const plain = await mk(3);
+    expect(await startDraft(sql, w.parent, withDraft)).toEqual({ ok: true, value: { version: 1 } });
+    const before = await snapshot(withDraft);
+    // By hand: refused, nothing removed.
+    expect(await discardChapter(sql, w.parent, withDraft)).toEqual({ ok: false, reason: 'has_diagram' });
+    // Automatic (older than two hours): the chapter with a diagram is skipped; the plain one goes.
+    expect(await discardStaleChapters(sql, w.parent)).toBe(1);
+    expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${withDraft}`).length).toBe(1);
+    expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${plain}`).length).toBe(0);
+    expect(await snapshot(withDraft)).toBe(before);
+    expect(
+      (await sql`SELECT last_version FROM concept_diagram_series WHERE chapter_id = ${withDraft}`)[0]!.last_version,
+    ).toBe(1);
+    // After the parent explicitly discards the diagram, the unfinished chapter can be discarded.
+    const { discardDraft } = await import('@/server/conceptDiagrams');
+    expect((await discardDraft(sql, w.parent, withDraft)).ok).toBe(true);
+    expect(await discardChapter(sql, w.parent, withDraft)).toEqual({ ok: true });
+    expect((await sql`SELECT 1 FROM book_chapters WHERE id = ${withDraft}`).length).toBe(0);
+  });
 
-    it('L-2 fixed: a chapter with any concept diagram cannot be archived; students keep reading it', async () => {
-      const { archiveChapter, getBookForViewer } = await import('@/server/books');
-      const w = await world();
-      await teacherPublishes(w, w.tA, [w.a, w.b], 'Teacher A v1');
-      const before = await snapshot(w.ch);
-      const seen = async () => {
-        const book = await getBookForViewer(sql, w.a, w.book);
-        return book ? ((await readChapter(sql, { id: w.a, role: 'student' }, book, w.ch))?.teachers.length ?? 0) : 0;
-      };
-      expect(await seen()).toBe(1);
-      expect(await archiveChapter(sql, w.parent, w.ch)).toEqual({ ok: false, reason: 'in_use', use: 'diagrams' });
-      expect(await snapshot(w.ch)).toBe(before);
-      expect((await sql`SELECT archived_at FROM book_chapters WHERE id = ${w.ch}`)[0]!.archived_at).toBeNull();
-      expect(await seen()).toBe(1);
-    });
-  },
-);
+  it('L-2 fixed: a chapter with any concept diagram cannot be archived; students keep reading it', async () => {
+    const { archiveChapter, getBookForViewer } = await import('@/server/books');
+    const w = await world();
+    await teacherPublishes(w, w.tA, [w.a, w.b], 'Teacher A v1');
+    const before = await snapshot(w.ch);
+    const seen = async () => {
+      const book = await getBookForViewer(sql, w.a, w.book);
+      return book ? ((await readChapter(sql, { id: w.a, role: 'student' }, book, w.ch))?.teachers.length ?? 0) : 0;
+    };
+    expect(await seen()).toBe(1);
+    expect(await archiveChapter(sql, w.parent, w.ch)).toEqual({ ok: false, reason: 'in_use', use: 'diagrams' });
+    expect(await snapshot(w.ch)).toBe(before);
+    expect((await sql`SELECT archived_at FROM book_chapters WHERE id = ${w.ch}`)[0]!.archived_at).toBeNull();
+    expect(await seen()).toBe(1);
+  });
+});

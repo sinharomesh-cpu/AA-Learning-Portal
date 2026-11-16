@@ -7,9 +7,9 @@ import {
   teacherDiagramsSummaryRow,
 } from '@/server/conceptDiagrams';
 import type { DiagramContent } from '@/lib/conceptDiagram';
-import { freshDatabase, type Pg } from './concurrency';
+import { freshDatabase, withoutRd1, type Pg } from './concurrency';
 import { activeLink, createAdult, createChild } from './helpers';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
+import { WITHOUT_RD1_DIAGRAMS } from './rd1Sql';
 
 /**
  * RD-1 Teacher dashboard shortcut (PO approval 15 Nov 2026): the "Concept diagrams" row of the
@@ -24,8 +24,7 @@ let clock = Date.now();
 const fresh = () => (clock += 60_000);
 const row = (teacher: string) => teacherDiagramsSummaryRow(sql, teacher, fresh());
 beforeAll(async () => {
-  if (!RD1_DUAL_AUTHOR_SQL.length) return;
-  db = await freshDatabase('rd1shortcut', RD1_DUAL_AUTHOR_SQL);
+  db = await freshDatabase('rd1shortcut');
   sql = db.sql;
 });
 afterAll(async () => db?.drop());
@@ -121,7 +120,7 @@ async function world() {
 }
 const TWO = { label: 'Concept diagrams', value: '2 chapters available', href: '/teacher/diagrams', arrow: true };
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Teacher dashboard shortcut: the count', () => {
+describe('Teacher dashboard shortcut: the count', () => {
   it('counts exactly the chapters the teacher is authorised for: complete, live chapters of a published, live book in a linked subject, given to a linked student', async () => {
     const w = await world();
     expect(await row(w.t)).toEqual(TWO);
@@ -160,7 +159,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Teacher dashboard shortcut: t
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Teacher dashboard shortcut: permissions', () => {
+describe('Teacher dashboard shortcut: permissions', () => {
   const CASES: Array<[string, (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>]> = [
     [
       'the student link is no longer active',
@@ -219,7 +218,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('Teacher dashboard shortcut: p
 
 describe('Teacher dashboard shortcut without the RD-1 schema', () => {
   it('no row (the same condition that hides the sidebar item), and no error', async () => {
-    const d = await freshDatabase('rd1shortcut0', []);
+    const d = await withoutRd1('rd1shortcut0', WITHOUT_RD1_DIAGRAMS);
     try {
       const t = await createAdult(d.sql, 'teacher');
       expect(await teacherDiagramsSummaryRow(d.sql, t, fresh())).toBeNull();

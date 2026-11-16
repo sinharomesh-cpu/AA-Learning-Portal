@@ -12,9 +12,9 @@ import {
 import { getAuthorView, publish, readChapter, saveDraft, startDraft } from '@/server/conceptDiagrams';
 import { conceptDiagramsReadable } from '@/server/conceptDiagrams';
 import type { DiagramContent } from '@/lib/conceptDiagram';
-import { freshDatabase, type Pg } from './concurrency';
+import { freshDatabase, withoutRd1, type Pg } from './concurrency';
 import { activeLink, createAdult, createChild } from './helpers';
-import { RD1_DUAL_AUTHOR_SQL, RD1_OVERSIGHT_ROLLBACK_SQL, RD1_OVERSIGHT_SQL } from './rd1Sql';
+import { RD1_OVERSIGHT_MIGRATION, REVERT_RD1_OVERSIGHT } from './rd1Sql';
 
 /**
  * RD-1 Admin / Super Admin oversight and controlled takedown (PO direction 14 Nov 2026, Q4a-Q4c),
@@ -22,13 +22,10 @@ import { RD1_DUAL_AUTHOR_SQL, RD1_OVERSIGHT_ROLLBACK_SQL, RD1_OVERSIGHT_SQL } fr
  * Covers: authorised access, unauthorised access, audit events, the effect on every reader,
  * restoration, preserved history, and the database's own refusals.
  */
-const FILES = [...RD1_DUAL_AUTHOR_SQL, ...RD1_OVERSIGHT_SQL];
-
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 beforeAll(async () => {
-  if (!RD1_DUAL_AUTHOR_SQL.length) return;
-  db = await freshDatabase('rd1over', FILES);
+  db = await freshDatabase('rd1over');
   sql = db.sql;
 });
 afterAll(async () => db?.drop());
@@ -113,7 +110,7 @@ const audits = async (type: string, actor: string) =>
     await sql`SELECT outcome FROM audit_events WHERE event_type = ${type} AND actor_id = ${actor} ORDER BY occurred_at, id`
   ).map((r) => r.outcome as string);
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: who may', () => {
+describe('RD-1 oversight: who may', () => {
   it('the permission candidate is installed; the Super Admin and an Admin WITH the permission may; no one else', async () => {
     expect(await oversightPermissionInstalled(sql)).toBe(true);
     const w = await world();
@@ -147,7 +144,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: who may', () 
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: reading (audited, released versions only)', () => {
+describe('RD-1 oversight: reading (audited, released versions only)', () => {
   it('the list and the chapter view show released versions of every author and never a draft', async () => {
     const w = await world();
     await startDraft(sql, w.t, w.ch);
@@ -175,7 +172,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: reading (audi
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 takedown and restoration', () => {
+describe('RD-1 takedown and restoration', () => {
   it('a reason is required (10 to 500 characters); without one nothing changes', async () => {
     const w = await world();
     for (const bad of [undefined, '', 'too short', 'x'.repeat(501), 42]) {
@@ -274,7 +271,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 takedown and restoration
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 takedown: the database refuses on its own', () => {
+describe('RD-1 takedown: the database refuses on its own', () => {
   it('an insert by anyone but the Super Admin or a permitted Admin is refused, whatever the application does', async () => {
     const w = await world();
     const without = await admin(['audit_log']);
@@ -311,7 +308,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 takedown: the database r
   });
 
   it('without the takedown table readers fail closed (nothing is shown)', async () => {
-    const d = await freshDatabase('rd1notd', RD1_DUAL_AUTHOR_SQL);
+    const d = await withoutRd1('rd1notd', [REVERT_RD1_OVERSIGHT]);
     try {
       expect(await conceptDiagramsReadable(d.sql)).toBe(true);
       await d.sql.unsafe('DROP TABLE concept_diagram_takedowns CASCADE');
@@ -322,9 +319,9 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 takedown: the database r
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight permission: its own candidate SQL', () => {
+describe('RD-1 oversight permission: its own candidate SQL', () => {
   it('without it, no Admin can hold the permission (only the Super Admin oversees); its rollback refuses while one holds it', async () => {
-    const d = await freshDatabase('rd1perm', RD1_DUAL_AUTHOR_SQL);
+    const d = await withoutRd1('rd1perm', [REVERT_RD1_OVERSIGHT]);
     try {
       const s = d.sql;
       expect(await oversightPermissionInstalled(s)).toBe(false);
@@ -335,11 +332,11 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight permission: it
       ).rejects.toMatchObject({ code: '23514' });
       expect(await mayOversee(s, sa)).toBe(true);
       expect(await mayOversee(s, a)).toBe(false);
-      await s.unsafe(await readFile(RD1_OVERSIGHT_SQL[0]!, 'utf8'));
+      await s.unsafe(await readFile(RD1_OVERSIGHT_MIGRATION, 'utf8'));
       expect(await oversightPermissionInstalled(s)).toBe(true);
       await s`INSERT INTO admin_permissions (account_id, permissions, granted_by) VALUES (${a}, ${['content_oversight']}, ${sa})`;
       expect(await mayOversee(s, a)).toBe(true);
-      const rollback = await readFile(RD1_OVERSIGHT_ROLLBACK_SQL, 'utf8');
+      const rollback = await readFile(REVERT_RD1_OVERSIGHT, 'utf8');
       await expect(s.unsafe(rollback)).rejects.toMatchObject({ code: '23514' });
       expect(await oversightPermissionInstalled(s)).toBe(true); // unchanged by the refused rollback
       await s`UPDATE admin_permissions SET permissions = ${['audit_log']} WHERE account_id = ${a}`;
@@ -354,7 +351,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight permission: it
 // ============================================================================================
 // Audit policy (PO direction 14 Nov 2026, 23:08 IST): every submitted attempt ends in exactly one
 // audit row; a refusal row cannot be lost when the business transaction is rejected.
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: audit outcome for every attempt', () => {
+describe('RD-1 oversight: audit outcome for every attempt', () => {
   type Row = { event_type: string; outcome: string; subject_id: string | null; details: Record<string, unknown> };
   const trail = (actor: string) =>
     sql<Row[]>`SELECT event_type, outcome, subject_id, details FROM audit_events
@@ -549,7 +546,7 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: audit outcome
   });
 });
 
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: what a permitted Admin can NOT see', () => {
+describe('RD-1 oversight: what a permitted Admin can NOT see', () => {
   it('no draft, no child identity, no lesson and no book page: only titles, author names, released diagrams and takedown history', async () => {
     const w = await world();
     const who = await admin(['content_oversight']);
@@ -611,45 +608,42 @@ describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)('RD-1 oversight: what a permit
 // ============================================================================================
 // Takedown business behaviour (PO, 14 Nov 2026, 23:08 IST): version-level; restoration shows the
 // SAME version again and creates no publication history.
-describe.skipIf(RD1_DUAL_AUTHOR_SQL.length === 0)(
-  'RD-1 takedown is version-level; restoration recreates nothing',
-  () => {
-    it('one takedown hides the version from EVERY student who has it and from no other version; restoring re-shows the same rows', async () => {
-      const w = await world();
-      // The teacher's v1 goes to both children; then v2 goes to child a only (b keeps v1).
-      await activeLink(sql, { teacher: w.t, child: w.b, parent: w.parent, subjects: ['science'] });
-      expect(await publish(sql, w.t, w.ch)).toMatchObject({ ok: true }); // v1 -> b as well
-      const snapshot = async () =>
-        (
-          await sql<{ s: string }[]>`SELECT concat_ws(' # ',
+describe('RD-1 takedown is version-level; restoration recreates nothing', () => {
+  it('one takedown hides the version from EVERY student who has it and from no other version; restoring re-shows the same rows', async () => {
+    const w = await world();
+    // The teacher's v1 goes to both children; then v2 goes to child a only (b keeps v1).
+    await activeLink(sql, { teacher: w.t, child: w.b, parent: w.parent, subjects: ['science'] });
+    expect(await publish(sql, w.t, w.ch)).toMatchObject({ ok: true }); // v1 -> b as well
+    const snapshot = async () =>
+      (
+        await sql<{ s: string }[]>`SELECT concat_ws(' # ',
           (SELECT string_agg(to_jsonb(d)::text, ';' ORDER BY d.id)
              FROM chapter_concept_diagrams d WHERE chapter_id = ${w.ch}),
           (SELECT string_agg(to_jsonb(p)::text, ';' ORDER BY p.id) FROM concept_diagram_publications p WHERE p.chapter_id = ${w.ch}),
           (SELECT string_agg(to_jsonb(n)::text, ';' ORDER BY to_jsonb(n)::text) FROM concept_nodes n
              JOIN chapter_concept_diagrams d ON d.id = n.diagram_id WHERE d.chapter_id = ${w.ch}),
           (SELECT string_agg(to_jsonb(x)::text, ';') FROM concept_diagram_series x WHERE x.chapter_id = ${w.ch})) AS s`
-        )[0]!.s;
-      const teacherVersions = async (child: string) =>
-        (await readChapter(sql, { id: child, role: 'student' }, w.view, w.ch))!.teachers.map((t) => t.version);
-      const before = await snapshot();
-      expect(await teacherVersions(w.a)).toEqual([1]);
-      expect(await teacherVersions(w.b)).toEqual([1]);
+      )[0]!.s;
+    const teacherVersions = async (child: string) =>
+      (await readChapter(sql, { id: child, role: 'student' }, w.view, w.ch))!.teachers.map((t) => t.version);
+    const before = await snapshot();
+    expect(await teacherVersions(w.a)).toEqual([1]);
+    expect(await teacherVersions(w.b)).toEqual([1]);
 
-      expect(await takeDownDiagram(sql, superadmin, w.teacherV1, REASON)).toEqual({ ok: true });
-      expect(await teacherVersions(w.a)).toEqual([]); // every student who had this version
-      expect(await teacherVersions(w.b)).toEqual([]);
-      for (const child of [w.a, w.b]) {
-        expect((await readChapter(sql, { id: child, role: 'student' }, w.view, w.ch))!.parent?.version).toBe(1); // other versions untouched
-      }
-      expect(await snapshot()).toBe(before); // every diagram, publication, concept and series row is byte-for-byte the same
+    expect(await takeDownDiagram(sql, superadmin, w.teacherV1, REASON)).toEqual({ ok: true });
+    expect(await teacherVersions(w.a)).toEqual([]); // every student who had this version
+    expect(await teacherVersions(w.b)).toEqual([]);
+    for (const child of [w.a, w.b]) {
+      expect((await readChapter(sql, { id: child, role: 'student' }, w.view, w.ch))!.parent?.version).toBe(1); // other versions untouched
+    }
+    expect(await snapshot()).toBe(before); // every diagram, publication, concept and series row is byte-for-byte the same
 
-      expect(await restoreDiagram(sql, superadmin, w.teacherV1, RESTORE)).toEqual({ ok: true });
-      expect(await teacherVersions(w.a)).toEqual([1]); // the same version, for the same students
-      expect(await teacherVersions(w.b)).toEqual([1]);
-      expect(await snapshot()).toBe(before); // restoration wrote nothing but the takedown row: no new publication history
-      expect(
-        (await sql`SELECT count(*)::int AS n FROM concept_diagram_takedowns WHERE diagram_id = ${w.teacherV1}`)[0]!.n,
-      ).toBe(1);
-    });
-  },
-);
+    expect(await restoreDiagram(sql, superadmin, w.teacherV1, RESTORE)).toEqual({ ok: true });
+    expect(await teacherVersions(w.a)).toEqual([1]); // the same version, for the same students
+    expect(await teacherVersions(w.b)).toEqual([1]);
+    expect(await snapshot()).toBe(before); // restoration wrote nothing but the takedown row: no new publication history
+    expect(
+      (await sql`SELECT count(*)::int AS n FROM concept_diagram_takedowns WHERE diagram_id = ${w.teacherV1}`)[0]!.n,
+    ).toBe(1);
+  });
+});

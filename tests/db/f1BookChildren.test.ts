@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
 import { setBookChapters, setBookStatus } from '@/server/books';
 import { saveDraft } from '@/server/conceptDiagrams';
 import { RESPLIT, singlePdfBook } from './bookFixtures';
@@ -25,21 +24,18 @@ import {
  *    different lists end as ONE complete requested list, never a union (new parent-vs-parent tests).
  *
  * GENUINE multi-session tests on a throw-away local database, synthetic data. Every wait is on an
- * observed lock state (concurrency.ts), never a fixed delay. Teacher authoring needs the dual-author
- * proposal: AA_RD1_DUAL_AUTHOR_SQL=<v8 candidate sql>,<D1 config>; the teacher scenarios are skipped without it
- * (the parent-vs-parent and sequential tests need no proposal SQL).
+ * observed lock state (concurrency.ts), never a fixed delay. RD-1 (migrations 0038-0041) is in every
+ * test database, so the teacher scenarios always run.
  *
  * How a parent's save is held open without changing the application: session Z takes
  * LOCK TABLE audit_events IN SHARE MODE, so setBookStatus does its book_children statements and then
  * waits at its audit insert, uncommitted. The test asserts that wait before the next step.
  */
-const FILES = RD1_DUAL_AUTHOR_SQL;
-
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 let url = '';
 beforeAll(async () => {
-  db = await freshDatabase('f1', FILES);
+  db = await freshDatabase('f1');
   sql = db.sql;
   url = db.url;
 });
@@ -269,168 +265,165 @@ describe('F-1 v3: setBookStatus and setBookChapters on the SAME book share the p
   );
 });
 
-describe.skipIf(FILES.length === 0)(
-  'F-1: parent child-list save vs a TEACHER concept-diagram write (proposal v6)',
-  () => {
-    async function withTeacher() {
-      const f = await family();
-      const teacher = await createAdult(sql, 'teacher');
-      const sa = await createAdult(sql, 'superadmin');
-      await sql`INSERT INTO teacher_profiles (account_id, origin, approval_status, subjects, grades, decided_by, decided_at)
+describe('F-1: parent child-list save vs a TEACHER concept-diagram write (proposal v6)', () => {
+  async function withTeacher() {
+    const f = await family();
+    const teacher = await createAdult(sql, 'teacher');
+    const sa = await createAdult(sql, 'superadmin');
+    await sql`INSERT INTO teacher_profiles (account_id, origin, approval_status, subjects, grades, decided_by, decided_at)
               VALUES (${teacher}, 'self_registered', 'approved', ${['science']}, ${[5]}, ${sa}, now())`;
-      await activeLink(sql, { teacher, child: f.a, parent: f.parent, subjects: ['science'] });
-      const [d] = await sql<{ id: string }[]>`SELECT concept_diagram_new_draft(${f.chapter}, ${teacher}) AS id`;
-      await sql`INSERT INTO concept_nodes (diagram_id, node_key, parent_key, position, title, explanation)
+    await activeLink(sql, { teacher, child: f.a, parent: f.parent, subjects: ['science'] });
+    const [d] = await sql<{ id: string }[]>`SELECT concept_diagram_new_draft(${f.chapter}, ${teacher}) AS id`;
+    await sql`INSERT INTO concept_nodes (diagram_id, node_key, parent_key, position, title, explanation)
               VALUES (${d!.id}, 'c', NULL, 0, 'Centre', 'x'), (${d!.id}, 'a', 'c', 0, 'Idea', 'x')`;
-      return { ...f, teacher, draft: d!.id };
-    }
-    const input = {
-      nodes: [
-        {
-          id: 'c',
-          parentId: null,
-          position: 0,
-          title: 'Centre',
-          explanation: 'x',
-          example: null,
-          source: null,
-          linkLabel: null,
-        },
-        {
-          id: 'a',
-          parentId: 'c',
-          position: 0,
-          title: 'Teacher idea',
-          explanation: 'x',
-          example: null,
-          source: null,
-          linkLabel: null,
-        },
-      ],
-      links: [],
-      sourceNote: null,
-    };
+    return { ...f, teacher, draft: d!.id };
+  }
+  const input = {
+    nodes: [
+      {
+        id: 'c',
+        parentId: null,
+        position: 0,
+        title: 'Centre',
+        explanation: 'x',
+        example: null,
+        source: null,
+        linkLabel: null,
+      },
+      {
+        id: 'a',
+        parentId: 'c',
+        position: 0,
+        title: 'Teacher idea',
+        explanation: 'x',
+        example: null,
+        source: null,
+        linkLabel: null,
+      },
+    ],
+    links: [],
+    sourceNote: null,
+  };
 
-    it('[parent first] UNCHANGED child list held uncommitted: the teacher save is not blocked and succeeds', async () => {
-      const f = await withTeacher();
-      const P = actor(url, 'f1-parent-1', { max: 2 });
-      const T = actor(url, 'f1-teacher', { max: 2 });
-      const Z = await holdAudit();
-      try {
-        const parentSave = settle(setBookStatus(P, f.parent, f.book, { childIds: [f.a] }));
-        await untilWaiting(sql, 'parent save held at its audit insert', 'f1-parent-1', { relation: 'audit_events' });
-        // The teacher's save completes while the parent's transaction is still open and waiting:
-        expect(
-          await completesWithoutWaiting(
-            sql,
-            'teacher save while the parent save is open',
-            'f1-teacher',
-            saveDraft(T, f.teacher, f.chapter, input),
-          ),
-        ).toEqual({ ok: true, value: null });
-        await untilWaiting(sql, 'parent save STILL uncommitted after the teacher save returned', 'f1-parent-1', {
-          relation: 'audit_events',
-        });
-        await Z.release();
-        expect(await parentSave).toEqual({ ok: true, value: { ok: true } });
-        expect(await kids(f.book)).toEqual([f.a]);
-      } finally {
-        await Z.release();
-        await P.end();
-        await T.end();
-      }
-    });
-
-    it('[parent first] a REAL removal: the teacher save waits on the removed row, then is refused (scope lost)', async () => {
-      const f = await withTeacher();
-      const P = actor(url, 'f1-parent-1', { max: 2 });
-      const T = actor(url, 'f1-teacher', { max: 2 });
-      const Z = await holdAudit();
-      try {
-        const parentSave = settle(setBookStatus(P, f.parent, f.book, { childIds: [], publish: false }));
-        await untilWaiting(sql, 'parent removal held at its audit insert', 'f1-parent-1', { relation: 'audit_events' });
-        const teacherSave = settle(saveDraft(T, f.teacher, f.chapter, input));
-        await untilWaiting(
+  it('[parent first] UNCHANGED child list held uncommitted: the teacher save is not blocked and succeeds', async () => {
+    const f = await withTeacher();
+    const P = actor(url, 'f1-parent-1', { max: 2 });
+    const T = actor(url, 'f1-teacher', { max: 2 });
+    const Z = await holdAudit();
+    try {
+      const parentSave = settle(setBookStatus(P, f.parent, f.book, { childIds: [f.a] }));
+      await untilWaiting(sql, 'parent save held at its audit insert', 'f1-parent-1', { relation: 'audit_events' });
+      // The teacher's save completes while the parent's transaction is still open and waiting:
+      expect(
+        await completesWithoutWaiting(
           sql,
-          "teacher save waiting on a row lock held by the parent's removal",
+          'teacher save while the parent save is open',
           'f1-teacher',
-          { row: true },
-          {
-            blockedBy: 'f1-parent-1',
-            settled: teacherSave,
-          },
-        );
-        await Z.release();
-        expect(await parentSave).toEqual({ ok: true, value: { ok: true } });
-        // New local implementation's result shape: the database refusal (42501) maps to not_found.
-        expect(await teacherSave).toEqual({ ok: true, value: { ok: false, error: 'not_found', detail: undefined } });
-        expect(await kids(f.book)).toEqual([]);
-      } finally {
-        await Z.release();
-        await P.end();
-        await T.end();
-      }
-    });
+          saveDraft(T, f.teacher, f.chapter, input),
+        ),
+      ).toEqual({ ok: true, value: null });
+      await untilWaiting(sql, 'parent save STILL uncommitted after the teacher save returned', 'f1-parent-1', {
+        relation: 'audit_events',
+      });
+      await Z.release();
+      expect(await parentSave).toEqual({ ok: true, value: { ok: true } });
+      expect(await kids(f.book)).toEqual([f.a]);
+    } finally {
+      await Z.release();
+      await P.end();
+      await T.end();
+    }
+  });
 
-    it('[teacher first] teacher write open; parent saves the UNCHANGED list: the parent does not wait', async () => {
-      const f = await withTeacher();
-      const Y = actor(url, 'f1-teacher-raw');
-      const P = actor(url, 'f1-parent-1', { max: 2 });
-      const y = await Y.reserve();
-      try {
-        await y`BEGIN`;
-        // A genuine teacher draft write: the v6 trigger takes the authorisation locks (FOR SHARE).
-        await y`UPDATE concept_nodes SET title = 'Teacher edit' WHERE diagram_id = ${f.draft} AND node_key = 'a'`;
-        expect(
-          await completesWithoutWaiting(
-            sql,
-            'parent unchanged-list save while the teacher write is open',
-            'f1-parent-1',
-            setBookStatus(P, f.parent, f.book, { childIds: [f.a] }),
-          ),
-        ).toEqual({ ok: true });
-        await assertNotWaiting(sql, 'the teacher transaction is not waiting on the parent', 'f1-teacher-raw');
-        await y`COMMIT`;
-        expect(
-          (await sql`SELECT title FROM concept_nodes WHERE diagram_id = ${f.draft} AND node_key = 'a'`)[0]!.title,
-        ).toBe('Teacher edit');
-      } finally {
-        y.release();
-        await Y.end();
-        await P.end();
-      }
-    });
+  it('[parent first] a REAL removal: the teacher save waits on the removed row, then is refused (scope lost)', async () => {
+    const f = await withTeacher();
+    const P = actor(url, 'f1-parent-1', { max: 2 });
+    const T = actor(url, 'f1-teacher', { max: 2 });
+    const Z = await holdAudit();
+    try {
+      const parentSave = settle(setBookStatus(P, f.parent, f.book, { childIds: [], publish: false }));
+      await untilWaiting(sql, 'parent removal held at its audit insert', 'f1-parent-1', { relation: 'audit_events' });
+      const teacherSave = settle(saveDraft(T, f.teacher, f.chapter, input));
+      await untilWaiting(
+        sql,
+        "teacher save waiting on a row lock held by the parent's removal",
+        'f1-teacher',
+        { row: true },
+        {
+          blockedBy: 'f1-parent-1',
+          settled: teacherSave,
+        },
+      );
+      await Z.release();
+      expect(await parentSave).toEqual({ ok: true, value: { ok: true } });
+      // New local implementation's result shape: the database refusal (42501) maps to not_found.
+      expect(await teacherSave).toEqual({ ok: true, value: { ok: false, error: 'not_found', detail: undefined } });
+      expect(await kids(f.book)).toEqual([]);
+    } finally {
+      await Z.release();
+      await P.end();
+      await T.end();
+    }
+  });
 
-    it('[teacher first] teacher write open; parent REMOVES the child: the parent waits for the teacher, then commits', async () => {
-      const f = await withTeacher();
-      const Y = actor(url, 'f1-teacher-raw');
-      const P = actor(url, 'f1-parent-1', { max: 2 });
-      const y = await Y.reserve();
-      try {
-        await y`BEGIN`;
-        await y`UPDATE concept_nodes SET title = 'Teacher edit' WHERE diagram_id = ${f.draft} AND node_key = 'a'`;
-        const parentSave = settle(setBookStatus(P, f.parent, f.book, { childIds: [], publish: false }));
-        await untilWaiting(
+  it('[teacher first] teacher write open; parent saves the UNCHANGED list: the parent does not wait', async () => {
+    const f = await withTeacher();
+    const Y = actor(url, 'f1-teacher-raw');
+    const P = actor(url, 'f1-parent-1', { max: 2 });
+    const y = await Y.reserve();
+    try {
+      await y`BEGIN`;
+      // A genuine teacher draft write: the v6 trigger takes the authorisation locks (FOR SHARE).
+      await y`UPDATE concept_nodes SET title = 'Teacher edit' WHERE diagram_id = ${f.draft} AND node_key = 'a'`;
+      expect(
+        await completesWithoutWaiting(
           sql,
-          "parent removal waiting on the teacher's FOR SHARE row lock",
+          'parent unchanged-list save while the teacher write is open',
           'f1-parent-1',
-          { row: true },
-          {
-            blockedBy: 'f1-teacher-raw',
-            settled: parentSave,
-          },
-        );
-        await y`COMMIT`;
-        expect(await parentSave).toEqual({ ok: true, value: { ok: true } });
-        expect(await kids(f.book)).toEqual([]);
-      } finally {
-        y.release();
-        await Y.end();
-        await P.end();
-      }
-    });
-  },
-);
+          setBookStatus(P, f.parent, f.book, { childIds: [f.a] }),
+        ),
+      ).toEqual({ ok: true });
+      await assertNotWaiting(sql, 'the teacher transaction is not waiting on the parent', 'f1-teacher-raw');
+      await y`COMMIT`;
+      expect(
+        (await sql`SELECT title FROM concept_nodes WHERE diagram_id = ${f.draft} AND node_key = 'a'`)[0]!.title,
+      ).toBe('Teacher edit');
+    } finally {
+      y.release();
+      await Y.end();
+      await P.end();
+    }
+  });
+
+  it('[teacher first] teacher write open; parent REMOVES the child: the parent waits for the teacher, then commits', async () => {
+    const f = await withTeacher();
+    const Y = actor(url, 'f1-teacher-raw');
+    const P = actor(url, 'f1-parent-1', { max: 2 });
+    const y = await Y.reserve();
+    try {
+      await y`BEGIN`;
+      await y`UPDATE concept_nodes SET title = 'Teacher edit' WHERE diagram_id = ${f.draft} AND node_key = 'a'`;
+      const parentSave = settle(setBookStatus(P, f.parent, f.book, { childIds: [], publish: false }));
+      await untilWaiting(
+        sql,
+        "parent removal waiting on the teacher's FOR SHARE row lock",
+        'f1-parent-1',
+        { row: true },
+        {
+          blockedBy: 'f1-teacher-raw',
+          settled: parentSave,
+        },
+      );
+      await y`COMMIT`;
+      expect(await parentSave).toEqual({ ok: true, value: { ok: true } });
+      expect(await kids(f.book)).toEqual([]);
+    } finally {
+      y.release();
+      await Y.end();
+      await P.end();
+    }
+  });
+});
 
 describe('F-1 sequential behaviour (unchanged from Rev 1)', () => {
   it('add, remove, save unchanged: rows match the chosen list; an unchanged row keeps its identity (ctid); one audit per save', async () => {

@@ -511,6 +511,10 @@ describe('M3 (0031) rollback, on a throw-away database (order: M3, then M2, then
         '0032_lesson_chapters.sql',
         '0033_material_requests.sql',
         '0034_teacher_proposals.sql',
+        '0038_rd1_book_revisions.sql',
+        '0039_rd1a_concept_diagrams.sql',
+        '0040_rd1a_concept_diagram_limits.sql',
+        '0041_rd1_admin_content_oversight.sql',
       ]);
     } finally {
       await a.end();

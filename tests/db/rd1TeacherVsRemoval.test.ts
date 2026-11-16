@@ -1,6 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
 import { decideProfileChange } from '@/server/admin';
 import { saveDraft } from '@/server/conceptDiagrams';
 import { saveTeacherProfile } from '@/server/teacherProfile';
@@ -39,10 +38,8 @@ import {
  * Every interleaving below asserts its lock states (pg_locks waits, pg_blocking_pids, NOWAIT probes).
  * Rev 4 test (restored from the Rev 4 bundle, 13 Nov 2026), adapted to the NEW LOCAL IMPLEMENTATION's
  * result shapes ('not_owner' -> 'not_found') and the v8 candidate.
- * Needs AA_RD1_DUAL_AUTHOR_SQL=<v8 candidate sql>,<D1 config>; skipped otherwise. Synthetic data only.
+ * RD-1 (migrations 0038-0041) is in every test database. Synthetic data only.
  */
-const FILES = RD1_DUAL_AUTHOR_SQL;
-
 const retries = vi.hoisted(() => [] as Array<{ label: string; code: string; attempt: number }>);
 vi.mock('@/server/db/conflictRetry', async (importOriginal) => {
   const m = await importOriginal<typeof import('@/server/db/conflictRetry')>();
@@ -277,18 +274,16 @@ async function hold(statement: (h: Pg) => Promise<unknown>) {
 
 beforeAll(async () => {
   process.env.AUTH_SECRET = randomBytes(32).toString('hex');
-  if (FILES.length >= 2) {
-    db = await freshDatabase('r5', FILES);
-    sql = db.sql;
-    url = db.url;
-  }
+  db = await freshDatabase('r5');
+  sql = db.sql;
+  url = db.url;
 });
 afterAll(async () => db?.drop());
 beforeEach(() => {
   retries.length = 0;
 });
 
-describe.skipIf(FILES.length < 2)('R5: actual teacher RD-1 write vs A3 decideProfileChange', () => {
+describe('R5: actual teacher RD-1 write vs A3 decideProfileChange', () => {
   it('[A3 first] A3 holds account, profile and links: the teacher write waits on a row A3 holds; no cycle; both commit, no retry', async () => {
     const f = await r5Family('maths');
     const P = actor(url, 'r5-path', { max: 3 });
@@ -435,7 +430,7 @@ describe.skipIf(FILES.length < 2)('R5: actual teacher RD-1 write vs A3 decidePro
   });
 });
 
-describe.skipIf(FILES.length < 2).each(['T1', 'T2'] as const)('R5: actual teacher RD-1 write vs %s', (key) => {
+describe.each(['T1', 'T2'] as const)('R5: actual teacher RD-1 write vs %s', (key) => {
   const teacherAfter = key === 'T1' ? { ok: true, value: null } : { ok: false, error: 'not_found' };
 
   it(`[${key} first] ${key} holds the link rows: the teacher write waits on a link; no cycle (${key} needs no row the teacher holds)`, async () => {

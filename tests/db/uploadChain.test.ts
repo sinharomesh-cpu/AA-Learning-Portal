@@ -3,7 +3,6 @@ import { bookRevision } from '@/server/bookFormTokens';
 import { createChapterBook, finishChapter, setBookStatus, startChapter, type FormRevision } from '@/server/books';
 import { freshDatabase, type Pg } from './concurrency';
 import { createAdult, createChild } from './helpers';
-import { RD1_BOOK_REVISIONS_SQL } from './rd1Sql';
 
 /**
  * Q2 (PO direction 14 Nov 2026): the add-chapters upload flow is a chain. Each step that changes
@@ -15,7 +14,7 @@ import { RD1_BOOK_REVISIONS_SQL } from './rd1Sql';
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 beforeAll(async () => {
-  db = await freshDatabase('chain', RD1_BOOK_REVISIONS_SQL);
+  db = await freshDatabase('chain');
   sql = db.sql;
 });
 afterAll(async () => db?.drop());
@@ -52,7 +51,7 @@ const state = async (book: string, parent: string) =>
   )[0]!.h;
 const input = (n: number) => ({ number: n, title: `Chapter ${n} (sample)`, description: '', origin: 'typed' as const });
 
-describe.skipIf(RD1_BOOK_REVISIONS_SQL.length === 0)('upload chain (Q2)', () => {
+describe('upload chain (Q2)', () => {
   it('an unbroken chain: every step returns the next revision, and the last link publishes', async () => {
     const f = await setup();
     const form: FormRevision = { revision: await bookRevision(sql, f.book) };

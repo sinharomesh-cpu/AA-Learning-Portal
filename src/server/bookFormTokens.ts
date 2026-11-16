@@ -17,8 +17,8 @@ import type { Db } from './db/client';
  *    under the per-book lock, so it only moves forward: A -> B -> A leaves a higher revision, and a
  *    form rendered at A is stale.
  *
- * book_revisions comes from the candidate rd1_book_revisions.CANDIDATE.sql (not yet an approved
- * migration). Q1 (PO direction 14 Nov 2026): WITHOUT that table every protected book change FAILS
+ * book_revisions comes from migration 0038_rd1_book_revisions.sql. Q1 (PO direction 14 Nov 2026):
+ * WITHOUT that table every protected book change FAILS
  * CLOSED: the action layer refuses a token that carries no revision, and the transaction refuses
  * any form when no revision can be read. Synthetic secrets only in tests.
  */

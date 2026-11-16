@@ -1,21 +1,23 @@
 import { fileURLToPath } from 'node:url';
 
 /**
- * The RD-1 candidate SQL the database tests install into throw-away databases. By default the
- * unnumbered candidates in db/drafts (not migrations; never applied to a shared database). The two
- * environment variables remain as overrides for rehearsing another copy of the files.
+ * RD-1 is in db/migrations (0038-0041), so every throw-away test database already has it. A test that
+ * needs a database WITHOUT part of RD-1 removes it with the project's own revert files in db/rollback,
+ * applied after the migrations (withoutRd1 in ./concurrency), in the order 0041, 0040, 0039, 0038.
  */
-const draft = (name: string) => fileURLToPath(new URL(`../../db/drafts/${name}`, import.meta.url));
-const list = (env: string | undefined, fallback: string[]) => env?.split(',').filter(Boolean) ?? fallback;
+const rollback = (name: string) => fileURLToPath(new URL(`../../db/rollback/${name}`, import.meta.url));
 
-/** [diagram schema v8, D1 limits configuration] */
-export const RD1_DUAL_AUTHOR_SQL = list(process.env.AA_RD1_DUAL_AUTHOR_SQL, [
-  draft('rd1a_concept_diagrams.CANDIDATE_v8.sql'),
-  draft('rd1a_concept_diagram_limits.CANDIDATE.sql'),
-]);
-export const RD1_BOOK_REVISIONS_SQL = list(process.env.AA_RD1_BOOK_REVISIONS_SQL, [
-  draft('rd1_book_revisions.CANDIDATE.sql'),
-]);
-/** The explicit Admin permission for concept-diagram oversight (widens the 0006 CHECK). */
-export const RD1_OVERSIGHT_SQL = [draft('rd1_admin_content_oversight.CANDIDATE.sql')];
-export const RD1_OVERSIGHT_ROLLBACK_SQL = draft('rd1_admin_content_oversight_rollback.CANDIDATE.sql');
+export const REVERT_RD1_OVERSIGHT = rollback('0041_revert_rd1_admin_content_oversight.sql');
+export const REVERT_RD1_LIMITS = rollback('0040_revert_rd1a_concept_diagram_limits.sql');
+export const REVERT_RD1_DIAGRAMS = rollback('0039_revert_rd1a_concept_diagrams.sql');
+export const REVERT_RD1_BOOK_REVISIONS = rollback('0038_revert_rd1_book_revisions.sql');
+
+/** The concept-diagram schema removed (oversight permission, D1 limits, diagram schema); book revisions kept. */
+export const WITHOUT_RD1_DIAGRAMS = [REVERT_RD1_OVERSIGHT, REVERT_RD1_LIMITS, REVERT_RD1_DIAGRAMS];
+/** All of RD-1 removed: the schema of migrations 0001-0034. */
+export const WITHOUT_RD1 = [...WITHOUT_RD1_DIAGRAMS, REVERT_RD1_BOOK_REVISIONS];
+
+/** The oversight permission migration itself, re-applied by the test of that migration and its revert. */
+export const RD1_OVERSIGHT_MIGRATION = fileURLToPath(
+  new URL('../../db/migrations/0041_rd1_admin_content_oversight.sql', import.meta.url),
+);

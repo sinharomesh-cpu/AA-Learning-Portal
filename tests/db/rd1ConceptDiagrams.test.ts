@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { RD1_DUAL_AUTHOR_SQL } from './rd1Sql';
+import { REVERT_RD1_DIAGRAMS, REVERT_RD1_LIMITS } from './rd1Sql';
 import {
   authorChapter,
   conceptDiagramLimits,
@@ -17,22 +17,18 @@ import {
 import { observeSchema, schemaDifferences } from '@/server/conceptDiagramSchema';
 import type { DiagramContent } from '@/lib/conceptDiagram';
 import { activeLink, createAdult, createChild } from './helpers';
-import { freshDatabase, type Pg } from './concurrency';
+import { freshDatabase, withoutRd1, type Pg } from './concurrency';
 
 /**
  * RD-1 dual author: server module against the LOCAL SQL candidate v8 (NEW LOCAL IMPLEMENTATION).
- * AA_RD1_DUAL_AUTHOR_SQL=<v8 sql>,<D1 config>. Synthetic identities only; throw-away database.
+ * RD-1 (migrations 0038-0041) is in every test database. Synthetic identities only; throw-away database.
  * Acceptance-matrix ids in brackets.
  */
-const FILES = RD1_DUAL_AUTHOR_SQL;
-const MAIN = FILES.find((f) => !/limits/.test(f));
-const LIMITS = FILES.find((f) => /limits/.test(f));
 
 let db: Awaited<ReturnType<typeof freshDatabase>>;
 let sql: Pg;
 beforeAll(async () => {
-  if (!FILES.length) return;
-  db = await freshDatabase('rd1cd', FILES);
+  db = await freshDatabase('rd1cd');
   sql = db.sql;
 });
 afterAll(async () => db?.drop());
@@ -98,7 +94,7 @@ async function world() {
   return { parent, a, b, book: bk!.id, ch: c1!.id, incomplete: c2!.id, tA, tB, bookView: book };
 }
 
-describe.skipIf(FILES.length === 0)('RD-1 dual author server (candidate v8)', () => {
+describe('RD-1 dual author server (candidate v8)', () => {
   it('[AC-18 baseline] readiness: the installed candidate matches the expected fingerprints; D1 limits read from the DB', async () => {
     expect(schemaDifferences(await observeSchema(sql))).toEqual([]);
     expect(await conceptDiagramLimits(sql)).toEqual({ maxNodes: 40, maxLinks: 40 });
@@ -281,9 +277,9 @@ describe.skipIf(FILES.length === 0)('RD-1 dual author server (candidate v8)', ()
   });
 });
 
-describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databases (D1 Option A, D1-R1, D1-R2)', () => {
-  async function withDb(files: string[], run: (s: Pg) => Promise<void>) {
-    const d = await freshDatabase('rd1ready', files);
+describe('RD-1 readiness on separate disposable databases (D1 Option A, D1-R1, D1-R2)', () => {
+  async function withDb(reverts: string[], run: (s: Pg) => Promise<void>) {
+    const d = await withoutRd1('rd1ready', reverts);
     try {
       await run(d.sql);
     } finally {
@@ -292,7 +288,7 @@ describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databas
   }
 
   it('[AC-14] without D1: readers work, authoring and publication are unavailable', async () => {
-    await withDb([MAIN!], async (s) => {
+    await withDb([REVERT_RD1_LIMITS], async (s) => {
       expect(await conceptDiagramsReadable(s)).toBe(true);
       expect(await conceptDiagramLimits(s)).toBeNull();
       expect(await conceptDiagramsAuthoringReady(s)).toBe(false);
@@ -305,7 +301,7 @@ describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databas
   });
 
   it.each(['DISABLE', 'ENABLE REPLICA'])('[AC-18] a trigger set to %s makes the schema not ready', async (mode) => {
-    await withDb([MAIN!, LIMITS!], async (s) => {
+    await withDb([], async (s) => {
       expect(await conceptDiagramsAuthoringReady(s)).toBe(true);
       await s.unsafe(`ALTER TABLE concept_nodes ${mode} TRIGGER concept_nodes_before_write`);
       expect(schemaDifferences(await observeSchema(s))).toEqual(['trigger concept_nodes.concept_nodes_before_write']);
@@ -316,7 +312,7 @@ describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databas
   });
 
   it('[AC-18 AC-19] an altered function body, a dropped constraint or a missing table fails closed', async () => {
-    await withDb([MAIN!, LIMITS!], async (s) => {
+    await withDb([], async (s) => {
       await s.unsafe(
         `CREATE OR REPLACE FUNCTION concept_diagram_problem(p_diagram uuid) RETURNS text LANGUAGE sql AS $$ SELECT NULL::text $$`,
       );
@@ -332,7 +328,7 @@ describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databas
   it('[AC-18] the fingerprint does not depend on catalog order: an identical index re-created later still matches', async () => {
     // Found by the 14 Nov migration rehearsal: the index part of a table fingerprint was aggregated in
     // catalog order, so the same schema could fingerprint differently (always fail-closed, never open).
-    await withDb([MAIN!, LIMITS!], async (s) => {
+    await withDb([], async (s) => {
       await s.unsafe('DROP INDEX concept_nodes_one_centre');
       expect(schemaDifferences(await observeSchema(s))).toEqual(['table concept_nodes']);
       await s.unsafe(
@@ -344,8 +340,8 @@ describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databas
   });
 
   it('[AC-17 D3] rollback refuses atomically once any diagram exists; succeeds on an empty schema', async () => {
-    const rollback = await readFile(MAIN!.replace('rd1a_concept_diagrams.', 'rd1a_concept_diagrams_rollback.'), 'utf8');
-    await withDb([MAIN!, LIMITS!], async (s) => {
+    const rollback = await readFile(REVERT_RD1_DIAGRAMS, 'utf8');
+    await withDb([], async (s) => {
       const parent = await createAdult(s, 'parent');
       const [bk] = await s<{ id: string }[]>`INSERT INTO books (owner_id, title, subject, form)
         VALUES (${parent}, 'Sample', 'science', 'chapter_files') RETURNING id`;
@@ -360,7 +356,7 @@ describe.skipIf(!MAIN || !LIMITS)('RD-1 readiness on separate disposable databas
       await expect(s.unsafe(rollback)).rejects.toMatchObject({ code: '23514' });
       expect(await conceptDiagramsAuthoringReady(s)).toBe(true);
     });
-    await withDb([MAIN!, LIMITS!], async (s) => {
+    await withDb([], async (s) => {
       await s.unsafe(rollback); // never used: rolls back cleanly
       expect(await conceptDiagramsReadable(s)).toBe(false);
       expect(await conceptDiagramsAuthoringReady(s)).toBe(false);
