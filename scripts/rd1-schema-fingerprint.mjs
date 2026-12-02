@@ -50,7 +50,7 @@ try {
                 FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                 WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '') || '|' ||
       coalesce((SELECT string_agg(k.conname || '=' || pg_get_constraintdef(k.oid), ',' ORDER BY k.conname)
-                FROM pg_constraint k WHERE k.conrelid = c.oid), '') || '|' ||
+                FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype <> 'n'), '') || '|' ||
       coalesce((SELECT string_agg(x.def, ',' ORDER BY x.def COLLATE "C")
                 FROM (SELECT regexp_replace(pg_get_indexdef(i.indexrelid), ' ON [a-z_.]+ ', ' ON t ') AS def
                       FROM pg_index i WHERE i.indrelid = c.oid) x), '')) AS fp
