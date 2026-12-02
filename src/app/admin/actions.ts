@@ -187,6 +187,12 @@ export async function decideProfileChangeAction(_prev: AdminFormState, fd: FormD
   }
   if (r.reason === 'note_required') return { fieldErrors: { note: 'Write a short decision note (required).' } };
   if (r.reason === 'not_found') return { error: 'This change has already been decided or was withdrawn.' };
+  if (r.reason === 'busy') {
+    return {
+      error:
+        'Another change for this teacher was being saved at the same moment, so this decision was not recorded. Please try again.',
+    };
+  }
   return NOT_ALLOWED;
 }
 

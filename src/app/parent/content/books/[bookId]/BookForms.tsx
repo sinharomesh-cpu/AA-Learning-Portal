@@ -37,7 +37,7 @@ function Message({ state }: { state: BookFormState }) {
   ) : null;
 }
 
-export function PublishButton({ bookId, published }: { bookId: string; published: boolean }) {
+export function PublishButton({ bookId, published, token }: { bookId: string; published: boolean; token: string }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function PublishButton({ bookId, published }: { bookId: string; published
         inactive={pending}
         onClick={() =>
           start(async () => {
-            const r = await publishBookAction(bookId, !published);
+            const r = await publishBookAction(bookId, !published, token);
             if (!r.ok) setError(r.message);
             else {
               setError(null);
@@ -72,8 +72,10 @@ export function ChildrenForm({
   bookId,
   kids,
   chosen,
+  token,
 }: {
   bookId: string;
+  token: string;
   kids: Array<{ id: string; name: string; grade: number }>;
   chosen: string[];
 }) {
@@ -81,6 +83,7 @@ export function ChildrenForm({
   return (
     <form action={action} className="flex flex-col gap-3">
       <input type="hidden" name="bookId" value={bookId} />
+      <input type="hidden" name="formToken" value={token} />
       <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
         <legend className="mb-2 text-sm font-bold leading-5">Who can read this book</legend>
         <div className="flex flex-wrap gap-2">
@@ -105,11 +108,12 @@ export function ChildrenForm({
   );
 }
 
-export function ArchiveBookForm({ bookId, archived }: { bookId: string; archived: boolean }) {
+export function ArchiveBookForm({ bookId, archived, token }: { bookId: string; archived: boolean; token: string }) {
   const [state, action, pending] = useActionState(archiveBookAction, {});
   return (
     <form action={action} className="flex flex-col gap-2">
       <input type="hidden" name="bookId" value={bookId} />
+      <input type="hidden" name="formToken" value={token} />
       {archived ? <input type="hidden" name="restore" value="1" /> : null}
       <Button type="submit" variant={archived ? 'secondary' : 'danger'} inactive={pending} className="self-start">
         {archived ? 'Restore' : 'Archive this book'}
@@ -122,8 +126,12 @@ export function ArchiveBookForm({ bookId, archived }: { bookId: string; archived
 export function ChapterEditForm({
   bookId,
   chapter,
+  editToken,
+  archiveToken,
 }: {
   bookId: string;
+  editToken: string;
+  archiveToken: string;
   chapter: { id: string; number: number; title: string; description: string | null };
 }) {
   const id = useId();
@@ -133,6 +141,7 @@ export function ChapterEditForm({
     <div className="flex flex-col gap-2">
       <form action={action} className="flex flex-wrap items-end gap-3">
         <input type="hidden" name="bookId" value={bookId} />
+        <input type="hidden" name="formToken" value={editToken} />
         <input type="hidden" name="chapterId" value={chapter.id} />
         <div className="flex flex-col gap-1">
           <label htmlFor={`${id}-n`} className="text-sm font-bold">
@@ -176,6 +185,7 @@ export function ChapterEditForm({
       </form>
       <form action={archive}>
         <input type="hidden" name="bookId" value={bookId} />
+        <input type="hidden" name="formToken" value={archiveToken} />
         <input type="hidden" name="chapterId" value={chapter.id} />
         <Button
           type="submit"
@@ -203,8 +213,10 @@ export function SplitLater({
   pageCount,
   current,
   pageOffset,
+  token,
 }: {
   bookId: string;
+  token: string;
   fileId: string;
   pageCount: number;
   current: Row[];
@@ -293,11 +305,15 @@ export function SplitLater({
           inactive={pending}
           onClick={() =>
             start(async () => {
-              const r = await setBookChaptersAction(bookId, {
-                chapters: rowsToChapters(rows),
-                method: method && method !== 'manual' && !current.length ? method : 'manual',
-                pageOffset: offset,
-              });
+              const r = await setBookChaptersAction(
+                bookId,
+                {
+                  chapters: rowsToChapters(rows),
+                  method: method && method !== 'manual' && !current.length ? method : 'manual',
+                  pageOffset: offset,
+                },
+                token,
+              );
               if (!r.ok) return setError(r);
               setError(null);
               setOpen(false);

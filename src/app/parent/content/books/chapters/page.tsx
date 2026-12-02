@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { AccessDenied } from '@/components/states/AccessDenied';
 import { requireRole } from '@/server/authz';
+import { issueBookFormToken } from '@/server/bookFormTokens';
 import { listOwnBooks } from '@/server/books';
 import { listChildren } from '@/server/children';
 import { db } from '@/server/db/client';
@@ -34,6 +35,13 @@ export default async function AddChaptersPage({
       numbers: b.chapters.map((c) => c.number),
       childNames: b.children.map((c) => c.name),
     }));
+  // Q2: a signed upload token per existing book, at the book's revision now (stale-form protection).
+  const chains: Record<string, string> = {};
+  if (!demo) {
+    for (const b of books) {
+      chains[b.id] = await issueBookFormToken(db(), { kind: 'upload', bookId: b.id, parentId: access.viewer.id });
+    }
+  }
   return (
     <div className="mx-auto flex max-w-[1040px] flex-col gap-6">
       <Link href="/parent/content" className="self-start font-bold">
@@ -56,6 +64,7 @@ export default async function AddChaptersPage({
             .map((k) => ({ id: k.id, name: k.name, grade: k.grade, subjects: k.subjects }))}
           books={books}
           initialBook={books.some((b) => b.id === initial) ? initial : ''}
+          chains={chains}
         />
       )}
     </div>

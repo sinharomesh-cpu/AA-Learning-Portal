@@ -5,6 +5,8 @@ import { AccessDenied } from '@/components/states/AccessDenied';
 import { Panel } from '@/components/ui/Panel';
 import { SUBJECTS } from '@/fixtures/subjects';
 import { requireRole } from '@/server/authz';
+import { issueBookFormToken } from '@/server/bookFormTokens';
+import { conceptDiagramsOffered } from '@/server/conceptDiagrams';
 import { getBookForViewer, noteRefusedBook } from '@/server/books';
 import { listChildren } from '@/server/children';
 import { db } from '@/server/db/client';
@@ -35,6 +37,19 @@ export default async function ParentBookPage({
     return <AccessDenied viewerRole="parent" />;
   }
   const kids = (await listChildren(db(), access.viewer.id)).filter((k) => k.status === 'active');
+  // RD-1: links to concept diagrams only where the feature's schema is installed and matches.
+  const diagramsOffered = await conceptDiagramsOffered(db());
+  // Rev 5: every form carries a signed token at the book's current revision (stale-form protection).
+  const tok = (kind: Parameters<typeof issueBookFormToken>[1]['kind']) =>
+    issueBookFormToken(db(), { kind, bookId: book.id, parentId: access.viewer.id });
+  const tokens = {
+    publish: await tok('publish'),
+    children: await tok('children'),
+    archive: await tok('archive'),
+    chapters: await tok('chapters'),
+    chapterEdit: await tok('chapter_edit'),
+    chapterArchive: await tok('chapter_archive'),
+  };
   const published = book.status === 'published';
   const saved = raw.saved;
 
@@ -98,11 +113,12 @@ export default async function ParentBookPage({
 
       {book.archived ? null : (
         <Panel id="book-publish" title="Publishing" level={2}>
-          <PublishButton bookId={book.id} published={published} />
+          <PublishButton bookId={book.id} published={published} token={tokens.publish} />
           <ChildrenForm
             bookId={book.id}
             kids={kids.map((k) => ({ id: k.id, name: k.name, grade: k.grade }))}
             chosen={book.children.map((c) => c.id)}
+            token={tokens.children}
           />
         </Panel>
       )}
@@ -139,8 +155,24 @@ export default async function ParentBookPage({
                   <Link href={`/books/${book.id}?chapter=${c.id}`} className="underline">
                     Open
                   </Link>
+                  {book.archived || !diagramsOffered ? null : (
+                    <>
+                      {' '}
+                      ·{' '}
+                      <Link href={`/parent/content/books/${book.id}/diagram/${c.id}`} className="underline">
+                        Concept diagram
+                      </Link>
+                    </>
+                  )}
                 </p>
-                {book.archived || book.form === 'single_pdf' ? null : <ChapterEditForm bookId={book.id} chapter={c} />}
+                {book.archived || book.form === 'single_pdf' ? null : (
+                  <ChapterEditForm
+                    bookId={book.id}
+                    chapter={c}
+                    editToken={tokens.chapterEdit}
+                    archiveToken={tokens.chapterArchive}
+                  />
+                )}
               </li>
             ))}
           </ol>
@@ -156,6 +188,7 @@ export default async function ParentBookPage({
             fileId={book.fileId}
             pageCount={book.pageCount}
             pageOffset={book.pageOffset}
+            token={tokens.chapters}
             current={book.chapters.map((c) => ({
               key: c.id,
               number: String(c.number),
@@ -177,7 +210,7 @@ export default async function ParentBookPage({
         )}
       </Panel>
 
-      <ArchiveBookForm bookId={book.id} archived={book.archived} />
+      <ArchiveBookForm bookId={book.id} archived={book.archived} token={tokens.archive} />
     </div>
   );
 }

@@ -8,6 +8,7 @@ export type { WeekDay } from '@/lib/teacherWeek';
 import { formatMinute, sortUsualTimes } from '@/lib/usualTimes';
 import type { Persona } from '@/fixtures/personas';
 import { teacherHomeLessons } from './lessonViews';
+import { teacherDiagramsSummaryRow } from './conceptDiagrams';
 import { db } from './db/client';
 import { isDemoMode } from './demo';
 import { listTeacherEnquiries } from './teacherEnquiries';
@@ -78,7 +79,7 @@ export interface TeacherHome {
   verification?: OwnVerification | null;
   shared: Array<{ title: string; studentName: string; subject: string }>;
   /** The masthead's "This week" panel. */
-  summary: Array<{ label: string; value: string; href?: string }>;
+  summary: Array<{ label: string; value: string; href?: string; arrow?: boolean }>;
 }
 
 const initialOf = (name: string) =>
@@ -214,6 +215,7 @@ async function realHome(viewer: Persona, now: Date): Promise<TeacherHome | null>
       packageNeedsDetails(sql, viewer.id),
       getOwnVerification(sql, viewer.id, now),
     ]);
+  const diagramsRow = await teacherDiagramsSummaryRow(sql, viewer.id);
   const tz = profile.timeZone;
   const booked = await teacherHomeLessons(viewer.id, tz, now);
   const students = await realStudents(sql, viewer.id, booked.lessons);
@@ -275,6 +277,9 @@ async function realHome(viewer: Persona, now: Date): Promise<TeacherHome | null>
       { label: 'Your listing', value: listingValue, href: '/teacher/listing' },
       { label: 'Enquiries waiting', value: String(waiting), href: '/teacher/enquiries' },
       { label: 'Usual times a week', value: String(times.length), href: '/teacher/availability' },
+      // RD-1: a shortcut to the teacher's Concept diagrams page (the sidebar item stays the main
+      // entry). Present only where that item is, and only when there is at least one chapter.
+      ...(diagramsRow ? [diagramsRow] : []),
     ],
   };
 }

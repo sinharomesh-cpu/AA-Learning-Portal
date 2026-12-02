@@ -405,7 +405,8 @@ test('AC-48, AC-70: the parent menu item and home button "Notifications" open th
   const t = await (await browser.newContext()).newPage();
   await signInAs(t, teacher.email);
   await expect(t).toHaveURL(/\/teacher$/);
-  // Teacher menu unchanged: no Notifications item.
+  // Teacher menu unchanged: no Notifications item. "Concept diagrams" is shown because this database has
+  // the RD-1 schema (migrations 0038-0041).
   await expect(t.getByRole('navigation', { name: 'Teacher menu' }).getByRole('link')).toHaveText([
     'Dashboard',
     'My schedule',
@@ -415,6 +416,7 @@ test('AC-48, AC-70: the parent menu item and home button "Notifications" open th
     'Enquiries',
     'Learning resources',
     'Homework',
+    'Concept diagrams',
     'Profile',
   ]);
   await openBell(t);

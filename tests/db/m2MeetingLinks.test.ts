@@ -383,6 +383,10 @@ describe('M2 draft: two builds migrating at the same moment', () => {
         '0032_lesson_chapters.sql',
         '0033_material_requests.sql',
         '0034_teacher_proposals.sql',
+        '0038_rd1_book_revisions.sql',
+        '0039_rd1a_concept_diagrams.sql',
+        '0040_rd1a_concept_diagram_limits.sql',
+        '0041_rd1_admin_content_oversight.sql',
       ]);
       const rows = await a`SELECT name FROM schema_migrations WHERE name = '0030_meeting_links.sql'`;
       expect(rows).toHaveLength(1);

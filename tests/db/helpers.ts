@@ -14,7 +14,7 @@ export const uniq = () => randomBytes(4).toString('hex');
 /** Four digits for synthetic child usernames such as "kiran-4821". */
 const digits = () => String(Math.floor(1000 + Math.random() * 9000));
 
-export async function createAdult(sql: Sql, role: 'parent' | 'teacher' | 'superadmin', status = 'active') {
+export async function createAdult(sql: Sql, role: 'parent' | 'teacher' | 'superadmin' | 'admin', status = 'active') {
   // There is only ever one Super Admin (migration 0005); tests share it.
   if (role === 'superadmin') {
     const [existing] = await sql<{ id: string }[]>`SELECT id FROM accounts WHERE role = 'superadmin'`;

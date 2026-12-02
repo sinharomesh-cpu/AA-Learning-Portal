@@ -244,7 +244,14 @@ describe('TL-2 rollback (0033)', () => {
     try {
       await migrate(a, { dir: upTo32 }); // 0001-0032: the shared test database once TL-1 is approved
       const [ra, rb] = await Promise.all([migrate(a), migrate(b)]);
-      expect([...ra, ...rb].sort()).toEqual(['0033_material_requests.sql', '0034_teacher_proposals.sql']);
+      expect([...ra, ...rb].sort()).toEqual([
+        '0033_material_requests.sql',
+        '0034_teacher_proposals.sql',
+        '0038_rd1_book_revisions.sql',
+        '0039_rd1a_concept_diagrams.sql',
+        '0040_rd1a_concept_diagram_limits.sql',
+        '0041_rd1_admin_content_oversight.sql',
+      ]);
     } finally {
       await a.end();
       await b.end();

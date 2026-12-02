@@ -86,3 +86,28 @@ export const TEACHER_PENDING_MENU: MenuItem[] = [
   { href: '/teacher/profile', label: 'Profile', icon: 'account_circle' },
   ...TEACHER_MENU.filter((item) => item.href !== '/teacher/profile').map((item) => ({ ...item, disabled: true })),
 ];
+
+/**
+ * RD-1 concept diagrams (teacher authoring). NOT part of TEACHER_MENU: the item is added by the
+ * teacher layout only when the concept-diagram schema is installed and matches (never in the sample
+ * preview, never on a database without the approved SQL), so the feature is not shown before release.
+ */
+export const TEACHER_DIAGRAMS_ITEM = {
+  href: '/teacher/diagrams',
+  label: 'Concept diagrams',
+  icon: 'history_edu',
+} as const;
+
+/**
+ * RD-1 concept diagram oversight (Admin area). NOT part of ADMIN_MENU: added by the admin layout
+ * only where the concept-diagram schema is installed, for the Super Admin or an Admin holding the
+ * 'content_oversight' permission.
+ */
+export const ADMIN_DIAGRAMS_ITEM = { href: '/admin/diagrams', label: 'Concept diagrams', icon: 'history_edu' } as const;
+
+/**
+ * RD-1 concept diagrams (parent overview). NOT part of PARENT_MENU: added by the parent layout
+ * under exactly the Teacher item's conditions (schema installed and matching; never in the sample
+ * preview), after Content repository. PO decision 3, 15 Nov 2026.
+ */
+export const PARENT_DIAGRAMS_ITEM = { href: '/parent/diagrams', label: 'Concept diagrams', icon: 'school' } as const;

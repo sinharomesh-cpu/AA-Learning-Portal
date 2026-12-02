@@ -778,7 +778,13 @@ describe('TL-3 0034 applies cleanly to a database at 0033 (review finding 1)', (
         await tx`SET LOCAL session_replication_role = replica`;
         await tx`INSERT INTO lesson_chapters (lesson_id, position, topic, label) VALUES (gen_random_uuid(), 1, 'Old topic', 'Old topic')`;
       });
-      expect(await migrate(db)).toEqual(['0034_teacher_proposals.sql']);
+      expect(await migrate(db)).toEqual([
+        '0034_teacher_proposals.sql',
+        '0038_rd1_book_revisions.sql',
+        '0039_rd1a_concept_diagrams.sql',
+        '0040_rd1a_concept_diagram_limits.sql',
+        '0041_rd1_admin_content_oversight.sql',
+      ]);
       // WF-10: existing rows keep their kind and get no intent; the new rules are validated against them.
       expect(await db`SELECT source, intent FROM lesson_chapters`).toEqual([{ source: 'requested', intent: null }]);
       expect(

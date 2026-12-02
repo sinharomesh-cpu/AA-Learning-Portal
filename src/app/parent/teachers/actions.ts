@@ -156,6 +156,10 @@ export async function addFromDirectoryAction(_prev: TeacherFormState, fd: FormDa
   }
 }
 
+/** Shown when a change kept clashing with another change at the same moment (40P01/40001). */
+const BUSY =
+  "Someone else was changing this teacher's links at the same moment, so nothing was saved. Please try again.";
+
 export async function updateLinksAction(_prev: TeacherFormState, fd: FormData): Promise<TeacherFormState> {
   const parent = await parentSession();
   const teacherId = str(fd, 'teacherId');
@@ -168,6 +172,7 @@ export async function updateLinksAction(_prev: TeacherFormState, fd: FormData): 
   if (r.reason === 'wait') {
     return { values: { picks }, at: Date.now(), error: waitText('', r.child, r.until, parent.timeZone) };
   }
+  if (r.reason === 'busy') return { values: { picks }, at: Date.now(), error: BUSY };
   if (r.reason === 'subjects') {
     return {
       values: { picks },
@@ -185,6 +190,7 @@ export async function removeTeacherAction(_prev: TeacherFormState, fd: FormData)
     revalidatePath('/parent/teachers');
     redirect('/parent/teachers?done=removed');
   }
+  if (r.reason === 'busy') return { error: BUSY, at: Date.now() };
   return { error: 'This teacher is no longer linked to your children.', at: Date.now() };
 }
 

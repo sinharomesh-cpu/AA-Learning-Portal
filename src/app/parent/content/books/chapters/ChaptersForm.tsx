@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/Button';
 import { Panel, TickCard } from '@/components/ui/Panel';
 import { SelectField } from '@/components/ui/SelectField';
@@ -18,7 +18,7 @@ import {
   createChapterBookAction,
   discardChapterAction,
   finishChapterAction,
-  publishBookAction,
+  publishAfterChaptersAction,
   startChapterAction,
 } from '../../actions';
 import type { ChildOption } from '../new/NewBookForm';
@@ -67,13 +67,19 @@ export function ChaptersForm({
   kids,
   books,
   initialBook,
+  chains,
 }: {
   kids: ChildOption[];
   books: ChapterBookOption[];
   initialBook: string;
+  /** Q2: per existing book, the signed upload token for the book as this page was rendered. */
+  chains: Record<string, string>;
 }) {
   const uid = useId();
   const router = useRouter();
+  // The newest token of this upload (each successful step returns the next one). Cleared when a
+  // step is refused as stale, so that a retry starts from the refreshed page's token.
+  const chainRef = useRef<{ book: string; token: string } | null>(null);
   const [bookId, setBookId] = useState(initialBook || (books.length ? books[0]!.id : 'new'));
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState('');
@@ -237,23 +243,32 @@ export function ChaptersForm({
       }
       target = made.bookId;
       setBookId(target);
+      chainRef.current = { book: target, token: made.chain };
     }
+    // Q2: every step that changes the book carries the token of the state the previous step left.
+    let chain = chainRef.current?.book === target ? chainRef.current.token : (chains[target] ?? '');
+    let stale: string | null = null;
     let saved = 0;
     const left: Entry[] = [];
     for (const [i, e] of entries.entries()) {
-      const tag = `Uploading ${i + 1} of ${entries.length}`;
-      update(e.key, { progress: tag, error: undefined });
-      const start = await startChapterAction(target, {
-        number: Number(e.number),
-        title: e.title,
-        description: e.description,
-        origin: e.origin,
-      });
-      if (!start.ok) {
-        update(e.key, { progress: undefined, error: start.message });
+      if (stale) {
         left.push(e);
         continue;
       }
+      const tag = `Uploading ${i + 1} of ${entries.length}`;
+      update(e.key, { progress: tag, error: undefined });
+      const start = await startChapterAction(
+        target,
+        { number: Number(e.number), title: e.title, description: e.description, origin: e.origin },
+        chain,
+      );
+      if (!start.ok) {
+        if (start.stale) stale = start.message;
+        update(e.key, { progress: undefined, error: start.stale ? undefined : start.message });
+        left.push(e);
+        continue;
+      }
+      chain = start.chain;
       const files = e.kind === 'pdf' ? [e.pdf!] : e.photos.map((p) => p.file);
       const ids: string[] = [];
       let failed: string | null = null;
@@ -271,7 +286,9 @@ export function ChaptersForm({
         }
         ids.push(added.fileId);
       }
-      const finished = failed ? null : await finishChapterAction(target, start.chapterId, ids);
+      const finished = failed ? null : await finishChapterAction(target, start.chapterId, ids, chain);
+      if (finished?.ok) chain = finished.chain;
+      if (finished && !finished.ok && finished.stale) stale = finished.message;
       if (failed || !finished?.ok) {
         await discardChapterAction(start.chapterId);
         update(e.key, {
@@ -283,11 +300,28 @@ export function ChaptersForm({
       }
       saved += 1;
     }
-    if (publish && saved > 0) {
-      const p = await publishBookAction(target, true);
-      if (!p.ok) setError(p.message);
+    let publishProblem: string | null = null;
+    if (publish && saved > 0 && !stale) {
+      const p = await publishAfterChaptersAction(target, chain);
+      if (!p.ok) {
+        if (p.stale) stale = p.message;
+        else publishProblem = p.message;
+      }
     }
+    chainRef.current = stale ? null : { book: target, token: chain };
     setBusy(false);
+    if (stale) {
+      // The book changed elsewhere during this upload: stop, show why, and load the latest state.
+      setEntries((list) => list.filter((e) => left.some((l) => l.key === e.key)));
+      router.refresh();
+      setError(
+        saved
+          ? `${stale} ${saved} ${saved === 1 ? 'chapter was' : 'chapters were'} saved before that; the book was not published by this upload.`
+          : stale,
+      );
+      return;
+    }
+    if (publishProblem) setError(publishProblem);
     if (left.length === 0) {
       router.push(`/parent/content/books/${target}?saved=${publish ? 'published' : 'draft'}`);
       return;

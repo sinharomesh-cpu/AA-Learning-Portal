@@ -20,7 +20,19 @@ export default async function setup(project: TestProject) {
   project.provide('databaseUrl', testUrl);
 
   return async () => {
-    await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    // Opt-in, local evidence only: keep the database this run filled (through the application's own
+    // code paths) under a fixed name, as a representative existing-schema database for migration
+    // rehearsals. Unset (the default, and in CI) the database is dropped as before.
+    const keep = process.env.AA_KEEP_TEST_DB_AS;
+    if (keep && /^[a-z][a-z0-9_]{2,40}$/.test(keep)) {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${keep} WITH (FORCE)`);
+      await admin.unsafe(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '${name}' AND pid <> pg_backend_pid()`,
+      );
+      await admin.unsafe(`ALTER DATABASE ${name} RENAME TO ${keep}`);
+    } else {
+      await admin.unsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    }
     await admin.end();
   };
 }
