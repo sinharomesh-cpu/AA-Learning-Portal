@@ -91,10 +91,17 @@ jobs:
       - run: npm run test:hosted
 
   db:
+    # Database suite on every supported PostgreSQL major (RD-1D condition C-9 and PO correction D,
+    # 20 Dec 2026): 16 as before, 17, and 18 (the TEST database's version).
+    name: db (PostgreSQL ${{ matrix.pg }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17', '18']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.pg }}
         env:
           # Throwaway CI database with no data and no password (test only).
           POSTGRES_HOST_AUTH_METHOD: trust
