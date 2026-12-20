@@ -205,6 +205,35 @@ describe('Concept diagram link (S0-5) and no future tools (S0-6, S0-T14)', () =>
     expect(screen.queryByRole('link', { name: 'Concept diagram' })).toBeNull();
   });
 
+  it('stays available for a chapter that has no pages (BA finding 1)', () => {
+    const empty = [ch(1, null, null, []), ch(2, null, null, [])];
+    const { unmount } = renderReader({
+      fileId: null,
+      pageOffset: null,
+      chapters: empty,
+      initialChapter: empty[0]!.id,
+      diagramChapterIds: [empty[0]!.id],
+    });
+    expect(screen.getByText('This chapter has no pages yet.')).toBeInTheDocument();
+    const views = screen.getByRole('navigation', { name: 'Chapter views' });
+    expect(within(views).getByRole('link', { name: 'Concept diagram' })).toHaveAttribute(
+      'href',
+      `/books/${BOOK}/diagram?chapter=${empty[0]!.id}`,
+    );
+    // No reading views to switch between when there are no pages.
+    expect(within(views).getAllByRole('link')).toHaveLength(1);
+    unmount();
+    // Without a diagram, a chapter with no pages shows no view switch at all.
+    renderReader({
+      fileId: null,
+      pageOffset: null,
+      chapters: empty,
+      initialChapter: empty[1]!.id,
+      diagramChapterIds: [empty[0]!.id],
+    });
+    expect(screen.queryByRole('navigation', { name: 'Chapter views' })).toBeNull();
+  });
+
   it('shows no Summary, Vocabulary, Flashcards or Quiz anywhere', async () => {
     const { container, unmount } = renderReader();
     expect(container.textContent).not.toMatch(/Summary|Vocabulary|Flashcards|Quiz/);

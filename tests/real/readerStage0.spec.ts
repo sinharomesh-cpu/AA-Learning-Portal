@@ -12,6 +12,15 @@ import { type Sql, seedActiveLink, seedChild, seedDb, seedParent, seedTeacher } 
 const sql = seedDb();
 /** Set S0_SHOTS to a folder to keep screenshots for the release evidence. */
 const shots = process.env.S0_SHOTS;
+/**
+ * Records a measured value as a test annotation and in the CI log ("S0-MEASURE"), so the
+ * release evidence quotes what the browser actually measured, not only that the test passed.
+ */
+function measure(name: string, value: string | number) {
+  const info = test.info();
+  info.annotations.push({ type: 'S0-MEASURE', description: `${name} = ${value}` });
+  process.stdout.write(`S0-MEASURE [${info.project.name}] ${name} = ${value}\n`);
+}
 async function shot(page: Page, name: string, fullPage = false) {
   if (!shots) return;
   mkdirSync(shots, { recursive: true });
@@ -204,6 +213,7 @@ test('S0-T01, T02, T05, T09, T16, T17: Read full chapter shows every page in ord
       .map(Number)
       .sort((x, y) => x - y),
   ).toEqual([3, 4, 5, 6, 7, 8]);
+  measure('9-page book: PDF pages drawn in chapter 1, band colours checked', Object.keys(seen).join(','));
   for (const [n, rgb] of Object.entries(seen)) expect(near(rgb, band(Number(n))), `page ${n}`).toBe(true);
   await expect(k.getByText('End of chapter 1')).toBeVisible();
   await shot(k, `${info.project.name}-3-read-end`);
@@ -217,13 +227,16 @@ test('S0-T01, T02, T05, T09, T16, T17: Read full chapter shows every page in ord
     });
   });
   await expect(k.getByTestId('reading-position')).toHaveText('Reading book page 3 of pages 2–7');
+  measure('zoom 100%: reading position', await k.getByTestId('reading-position').innerText());
   await k.getByRole('button', { name: 'Zoom in' }).click();
   await expect(k.getByText('125%')).toBeVisible();
   await expect(k.getByTestId('reading-position')).toHaveText('Reading book page 3 of pages 2–7');
+  measure('zoom 125%: reading position', await k.getByTestId('reading-position').innerText());
   await k.getByRole('button', { name: 'Zoom out' }).click();
   await k.getByRole('button', { name: 'Zoom out' }).click();
   await expect(k.getByText('75%')).toBeVisible();
   await expect(k.getByTestId('reading-position')).toHaveText('Reading book page 3 of pages 2–7');
+  measure('zoom 75%: reading position', await k.getByTestId('reading-position').innerText());
 
   // S0-9: Back to top.
   await k.getByRole('button', { name: 'Back to top' }).click();
@@ -274,7 +287,9 @@ test('S0-T03, T04: a 60-page chapter keeps at most 12 pages drawn and the page b
   const canvases = () => k.locator('canvas[data-testid="reader-page"]').count();
   let most = 0;
   let worstJump = 0;
+  let steps = 0;
   for (let step = 0; step < 200; step++) {
+    steps = step + 1;
     // The figure under the reading line, and where it is now.
     const before = await k.evaluate(() => {
       const line = window.innerHeight / 4;
@@ -296,6 +311,11 @@ test('S0-T03, T04: a 60-page chapter keeps at most 12 pages drawn and the page b
     if (atEnd) break;
     await k.evaluate(() => window.scrollBy({ top: 900, behavior: 'instant' }));
   }
+  const viewport = k.viewportSize();
+  measure('60-page chapter: viewport', `${viewport?.width}x${viewport?.height}`);
+  measure('60-page chapter: scroll steps to the end', steps);
+  measure('60-page chapter: most pages drawn at once (limit 12)', most);
+  measure('60-page chapter: largest move of the page being read, px (limit 2)', worstJump.toFixed(2));
   expect(most).toBeGreaterThan(0);
   expect(most).toBeLessThanOrEqual(12);
   expect(worstJump).toBeLessThanOrEqual(2);
@@ -304,6 +324,8 @@ test('S0-T03, T04: a 60-page chapter keeps at most 12 pages drawn and the page b
   await k.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await expect(k.locator('canvas[data-testid="reader-page"][data-page="1"]')).toHaveCount(1);
   expect(await canvases()).toBeLessThanOrEqual(12);
+  measure('60-page chapter: page 1 released at the end and redrawn at the top', 'yes');
+  measure('60-page chapter: pages drawn back at the top', await canvases());
 });
 
 test('S0-T06: Original PDF works page by page, and switching views or chapters downloads nothing more', async ({
@@ -341,6 +363,8 @@ test('S0-T06: Original PDF works page by page, and switching views or chapters d
   await k.getByRole('link', { name: 'Next: 2. Water (sample)' }).click();
   await expect(k.getByRole('heading', { name: 'Chapter 2: Water (sample)' })).toBeVisible();
   await expect(k.getByRole('figure')).toHaveCount(1);
+  measure('file requests after the first load (outline + pieces)', afterFirstLoad);
+  measure('file requests after Original PDF, Next, Read full chapter and chapter 2', fileRequests.length);
   expect(fileRequests.length).toBe(afterFirstLoad);
   // The browser's Back button returns to the previous chapter and view.
   await k.goBack();

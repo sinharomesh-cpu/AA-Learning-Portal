@@ -88,7 +88,8 @@ const VIEW_LINK =
  * RD-1D Stage 0: the chapter page. Read full chapter is the default view; Original PDF (or
  * Original pages for a photo chapter) is a separate page-by-page view. The view switch is a
  * navigation of links with aria-current, not ARIA tabs. The Concept diagram link appears only when
- * a diagram is published to this viewer, and opens the existing RD-1 page unchanged.
+ * a diagram is published to this viewer, and opens the existing RD-1 page unchanged. It does not
+ * depend on the chapter having pages: a chapter whose files were removed keeps its diagram link.
  */
 export function ChapterViews({
   bookId,
@@ -203,16 +204,17 @@ export function ChapterViews({
             </nav>
           </details>
         ) : null}
-        {source.kind !== 'none' ? (
+        {source.kind !== 'none' || (hasDiagram && chapter) ? (
           <nav
             aria-label="Chapter views"
             className="flex flex-wrap items-center gap-1 self-start rounded-[24px] bg-surface-container p-1"
           >
-            {(
-              [
-                ['read', readLabel],
-                ['original', originalLabel],
-              ] as const
+            {(source.kind === 'none'
+              ? []
+              : ([
+                  ['read', readLabel],
+                  ['original', originalLabel],
+                ] as const)
             ).map(([v, label]) => (
               <a
                 key={v}
