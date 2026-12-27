@@ -4,6 +4,12 @@
 
 Many documents below are dated records of a decision or a phase. Where one has become out of date, it carries a dated **status note** at the top and its original text is kept unchanged.
 
+## Governance (`governance/`)
+
+| Document | Purpose |
+|---|---|
+| `Project_Instructions_v2.1.md` | Record copy of the proposed project instructions v2.1 (14 Oct 2026), with the later decisions that override specific points. Not in force until the owner applies it (A-01) |
+
 ## Status and roadmap (`status/`)
 | File | Content |
 |---|---|

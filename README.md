@@ -8,6 +8,7 @@ AA Pro is a private learning portal for children, their parents, approved teache
 ## Status
 
 **Built and running on a password-protected test site with test data only; not launched.** Summary on 11 Nov 2026 (full detail: `docs/status/AA_Pro_Project_Status_and_Roadmap.md`):
+- *Update 27 Dec 2026:* migrations 0038–0041 (RD-1 Concept Diagrams) are also merged; RD-1D Stage 0 is open as PR #151. See the status update at the top of the status document.
 - Real accounts for parents, children, teachers and the Super Admin (custom sign-in, MFA for admins); PostgreSQL 16 with migrations 0001–0034.
 - Teacher marketplace (profiles, listings, packages, verification, enquiries, rate negotiation; no payments), human-teacher lesson booking and proposals, teacher-pasted Zoom links with parent permission, homework, parents' books and in-app notifications.
 - AI Tutor: session rules only; no AI provider is integrated yet. Email: Resend free plan, Super Admin address only.

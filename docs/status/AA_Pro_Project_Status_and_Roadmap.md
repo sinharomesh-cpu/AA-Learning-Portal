@@ -4,6 +4,12 @@
 **Source:** read-only assessment of `main` at `379701a` (Merge PR #134, 31 Oct 2026), reconciled with the decision register G1-05 (v1.97 + RP-0 records). Open pull requests were listed but not reviewed in depth (§3.1).
 **Scope:** documentation only. Nothing in the application, database, configuration, hosting or settings was changed to produce this document.
 
+> **Status update, 27 Dec 2026 (G1-05 v2.03; documentation only).** The rest of this document describes `main` at `379701a` (11 Nov) and is kept as written. Changes since then:
+> - `main` is now `e3760ac` (2 Dec 2026). **RD-1 Concept Diagrams are merged** (PR #149 `4c3e6a6`, migrations 0038–0041; fingerprint fix PR #150 `e3760ac`), with CI green. The owner confirmed on 27 Dec 2026 that the Concept Diagram menu is visible on the Parent/Teacher dashboard of the live TEST site (RD1-VER). The A3 post-merge checks and the RD-1 acceptance journey are tracked in the validation register.
+> - **RD-1D** (chapter learning tools): plan approved with conditions on 13 Dec 2026; Stage 0 (Read Full Chapter, Original PDF) approved in principle on 20 Dec 2026 and open as PR #151, awaiting merge approval. Stages 1 to 5 are not authorised.
+> - **Roadmap.** The RP-0 to RP-7 names in §8 are kept. Following the owner's direction of 26 Dec 2026 (REC-26D), the AI Teacher keeps its historical name **RP-3** but is delivered as the **final** major workstream (W7), after its provider-eligibility and budget blockers are resolved. The English Dictionary and Grammar (RP-4) is an independent Child Dashboard capability.
+> - Records: the decisions of 29 Oct to 27 Dec 2026, including RP-0 (RPD-1 to RPD-5, D-46), are consolidated in G1-05 v2.03.
+
 This is the single place that describes **what is actually built today**, how it fits together, what is missing and the proposed order of work. Business rules stay in the decision register (`docs/g1/G1-05_Decision_Register.md`), which remains the authority where the two differ.
 
 > **Two phase numbering schemes.** The *delivery phases* (Phase 0 audit … Phase 8 live readiness) come from the Phase 0 audit and G1-10 and are kept unchanged for history. The forward plan in §8 uses **Roadmap Phases RP-0 … RP-7**. When the owner says "Phase 0" or "Phase 1" from 11 Nov 2026 onwards, it means RP-0 / RP-1.
