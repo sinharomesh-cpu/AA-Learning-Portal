@@ -40,6 +40,26 @@ export interface ActiveSession {
   createdAt: Date;
   reauthenticatedAt: Date;
   mfaVerifiedAt: Date | null;
+  /**
+   * Role data read in the same query as the session (performance, 27 Dec 2026), so a page needs
+   * no second round trip: a parent's active children, a student's grade and subjects, an active
+   * Admin's permissions. Same rules as the separate queries they replace.
+   */
+  roleData?: {
+    childIds?: string[];
+    grade?: number | null;
+    subjects?: string[] | null;
+    adminPermissions?: string[];
+  };
+}
+
+export interface LoadSessionOptions {
+  /**
+   * Called with the idle-expiry "touch" write instead of waiting for it, so the page does not wait
+   * for a write that only extends the idle expiry. The caller keeps the request alive until it ends
+   * (Next.js `after`). Without it, the write is awaited as before.
+   */
+  keepAlive?: (pending: Promise<unknown>) => void;
 }
 
 function policyFor(role: string) {
@@ -74,6 +94,7 @@ export async function loadSession(
   sql: Sql,
   token: string | undefined,
   now: Date = new Date(),
+  options: LoadSessionOptions = {},
 ): Promise<ActiveSession | null> {
   if (!token || token.length > 200) return null;
   const idHash = hashToken(token);
@@ -89,11 +110,21 @@ export async function loadSession(
       absolute_expires_at: Date;
       reauthenticated_at: Date;
       mfa_verified_at: Date | null;
+      child_ids: string[] | null;
+      grade: number | null;
+      subjects: string[] | null;
+      admin_permissions: string[] | null;
     }>
   >`
     SELECT s.account_id, a.role, a.status, a.display_name, a.time_zone, s.created_at, s.last_seen_at,
-           s.absolute_expires_at, s.reauthenticated_at, s.mfa_verified_at
+           s.absolute_expires_at, s.reauthenticated_at, s.mfa_verified_at,
+           CASE WHEN a.role = 'parent' THEN ARRAY(
+             SELECT g.student_id FROM guardian_links g WHERE g.parent_id = a.id AND g.status = 'active') END AS child_ids,
+           sp.grade, sp.subjects,
+           CASE WHEN a.role = 'admin' AND a.status = 'active' THEN ap.permissions END AS admin_permissions
     FROM sessions s JOIN accounts a ON a.id = s.account_id
+    LEFT JOIN student_profiles sp ON sp.account_id = a.id AND a.role = 'student'
+    LEFT JOIN admin_permissions ap ON ap.account_id = a.id AND a.role = 'admin'
     WHERE s.id_hash = ${idHash}
       AND s.revoked_at IS NULL
       AND s.idle_expires_at > ${now}
@@ -112,7 +143,15 @@ export async function loadSession(
     const idleExpiresAt = new Date(
       Math.min(now.getTime() + minutes(policy.idleMinutes), row.absolute_expires_at.getTime()),
     );
-    await sql`UPDATE sessions SET last_seen_at = ${now}, idle_expires_at = ${idleExpiresAt} WHERE id_hash = ${idHash}`;
+    const touch = sql`UPDATE sessions SET last_seen_at = ${now}, idle_expires_at = ${idleExpiresAt} WHERE id_hash = ${idHash}`;
+    if (options.keepAlive) {
+      // Started now, finished after the response; a failure only means the idle expiry is not extended.
+      options.keepAlive(
+        Promise.resolve(touch).catch((error: Error) => console.error('Session touch failed.', error.message)),
+      );
+    } else {
+      await touch;
+    }
   }
   return {
     accountId: row.account_id,
@@ -123,6 +162,11 @@ export async function loadSession(
     createdAt: row.created_at,
     reauthenticatedAt: row.reauthenticated_at,
     mfaVerifiedAt: row.mfa_verified_at,
+    roleData: {
+      ...(row.role === 'parent' ? { childIds: row.child_ids ?? [] } : {}),
+      ...(row.role === 'student' ? { grade: row.grade, subjects: row.subjects } : {}),
+      ...(row.role === 'admin' ? { adminPermissions: row.admin_permissions ?? [] } : {}),
+    },
   };
 }
 

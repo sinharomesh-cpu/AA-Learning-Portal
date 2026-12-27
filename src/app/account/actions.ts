@@ -86,11 +86,19 @@ export async function signInWithPasswordAction(_prev: FormState, fd: FormData): 
         return { error: "That email and password don't match an account. Check them and try again.", values };
     }
   }
-  await startSession(result.account);
+  // Performance (27 Dec 2026): a parent's remembered teacher (D11) is read while the session is
+  // created; it is used only after the session exists, exactly as before.
+  // It is consumed only when the sign-in carries no teacher address of its own, as before.
   const role = result.account.role;
   // D11: back to the teacher the visitor chose. Only a listing address on AA Pro is accepted.
   const connect = str(fd, 'connect');
   const rate = str(fd, 'rate');
+  const [, remembered] = await Promise.all([
+    startSession(result.account),
+    role === 'parent' && !/^t-[a-z0-9]{10}$/.test(connect)
+      ? takeRememberedConnect(db(), result.account.id)
+      : Promise.resolve(null),
+  ]);
   if (/^t-[a-z0-9]{10}$/.test(connect) && /^[0-2]$/.test(rate)) redirect(`/teachers/${connect}/propose?price=${rate}`);
   // CR-15: back to the same package ("p") or hourly time ("h<weekday>-<start>-<end>").
   if (/^t-[a-z0-9]{10}$/.test(connect) && rate === 'p') redirect(`/teachers/${connect}/propose?kind=package`);
@@ -98,10 +106,7 @@ export async function signInWithPasswordAction(_prev: FormState, fd: FormData): 
   if (/^t-[a-z0-9]{10}$/.test(connect) && h)
     redirect(`/teachers/${connect}/propose?kind=hourly&slot=${h[1]}:${h[2]}:${h[3]}`);
   if (/^t-[a-z0-9]{10}$/.test(connect)) redirect(`/teachers/${connect}/connect`);
-  if (role === 'parent') {
-    const remembered = await takeRememberedConnect(db(), result.account.id);
-    if (remembered) redirect(`/teachers/${remembered}/connect`);
-  }
+  if (role === 'parent' && remembered) redirect(`/teachers/${remembered}/connect`);
   redirect(isRole(role) ? ROLE_HOME[role] : '/');
 }
 

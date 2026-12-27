@@ -526,7 +526,21 @@ export async function signInChild(
 ): Promise<ChildSignInResult> {
   const username = normaliseIdentifier(input.username).slice(0, 64);
   const keys = { kind: 'username' as const, identifier: username, ip: input.ip };
-  const throttle = await checkThrottle(sql, keys, now);
+  // Performance (27 Dec 2026): the lock check and the account lookup are read together; no password
+  // is verified while either lock is on, as before.
+  const [throttle, [account]] = await Promise.all([
+    checkThrottle(sql, keys, now),
+    sql<
+      Array<{
+        id: string;
+        status: string;
+        credential_version: number;
+        password_hash: string | null;
+        display_name: string;
+      }>
+    >`SELECT id, status, credential_version, password_hash, display_name FROM accounts
+      WHERE username = ${username} AND role = 'student'`,
+  ]);
   if (throttle.blocked) {
     if (throttle.reason === 'ip') {
       await writeAudit(sql, { type: 'RATE_LIMIT_IP_THROTTLED', outcome: 'denied', details: { form: 'child' } }, now);
@@ -537,16 +551,6 @@ export async function signInChild(
       retryAfterSeconds: throttle.retryAfterSeconds,
     };
   }
-  const [account] = await sql<
-    Array<{
-      id: string;
-      status: string;
-      credential_version: number;
-      password_hash: string | null;
-      display_name: string;
-    }>
-  >`SELECT id, status, credential_version, password_hash, display_name FROM accounts
-    WHERE username = ${username} AND role = 'student'`;
   const valid = await verifyPassword(account?.password_hash, input.password.slice(0, 256));
   if (!account || !valid) {
     const lockedNow = await recordFailure(sql, keys, now);
@@ -570,8 +574,11 @@ export async function signInChild(
     }
     return lockedNow ? { ok: false, reason: 'locked', retryAfterSeconds: 15 * 60 } : { ok: false, reason: 'invalid' };
   }
-  await recordSuccess(sql, keys);
+  // Performance (27 Dec 2026): clearing the counter runs alongside the parent check (OC-72) below;
+  // it is awaited before any result is returned.
+  const cleared = recordSuccess(sql, keys);
   if (account.status !== 'active') {
+    await cleared;
     await writeAudit(
       sql,
       { type: 'CHILD_LOGIN_FAILED', outcome: 'denied', subjectId: account.id, details: { status: account.status } },
@@ -580,11 +587,14 @@ export async function signInChild(
     return { ok: false, reason: 'paused' };
   }
   // OC-72 (1): while the parent's account is deactivated, the child cannot sign in either.
-  const [guardian] = await sql<Array<{ ok: boolean }>>`
-    SELECT EXISTS (
-      SELECT 1 FROM guardian_links g JOIN accounts p ON p.id = g.parent_id
-      WHERE g.student_id = ${account.id} AND g.status = 'active' AND p.status = 'active'
-    ) AS ok`;
+  const [[guardian]] = await Promise.all([
+    sql<Array<{ ok: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM guardian_links g JOIN accounts p ON p.id = g.parent_id
+        WHERE g.student_id = ${account.id} AND g.status = 'active' AND p.status = 'active'
+      ) AS ok`,
+    cleared,
+  ]);
   if (!guardian?.ok) {
     await writeAudit(
       sql,
