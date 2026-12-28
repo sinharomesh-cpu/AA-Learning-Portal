@@ -119,6 +119,45 @@ jobs:
         run: npm run db:migrate && npm run db:migrate
       - run: npm run test:db
 
+  e2-proposal:
+    # PROPOSAL evidence only. Runs the E-2 Revision 4 and DG-SAFE-4 sense-restores SQL drafts (db/drafts,
+    # not migrations) on throwaway CI databases: non-superuser object owner, runtime-role restrictions,
+    # trusted-schema ACLs, forged writer markers, lifecycle and audit tests, then failure injection.
+    # Nothing here touches TEST or any shared database.
+    name: e2-proposal (PostgreSQL ${{ matrix.pg }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg: ['16', '17', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg }}
+        env:
+          # Throwaway CI database with no data and no password (test only).
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: npx -y npm@${NPM_VERSION} ci --no-audit
+      - name: E-2 Revision 4 and sense restores (non-superuser owner)
+        run: npx vitest run --config vitest.e2proposal.config.mts --reporter=verbose
+      - name: Failure injection (every weakened control must be caught)
+        run: node tests/proposals/e2/failure_injection.mjs
+
   e2e-real:
     runs-on: ubuntu-latest
     services:
