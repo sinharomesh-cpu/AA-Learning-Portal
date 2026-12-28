@@ -1,4 +1,5 @@
 import 'server-only';
+import { cache } from 'react';
 import type { Db } from '../db/client';
 import type { EntityType } from './notify';
 
@@ -24,8 +25,15 @@ export interface NotificationViewer {
   standing: Standing;
 }
 
-/** The signed-in account as the database sees it now. `accountId` comes from the session only. */
-export async function loadViewer(sql: Db, accountId: string): Promise<NotificationViewer | null> {
+/**
+ * The signed-in account as the database sees it now. `accountId` comes from the session only.
+ * Within one server render the answer is shared (React `cache`), so the bell and the unread count
+ * do not each read it again (performance, 27 Dec 2026). Outside a render (server actions, tests)
+ * every call reads the database, as before.
+ */
+export const loadViewer = cache(loadViewerNow);
+
+async function loadViewerNow(sql: Db, accountId: string): Promise<NotificationViewer | null> {
   if (!UUID.test(accountId)) return null;
   const [a] = await sql<Array<{ role: string; status: string; approval: string | null }>>`
     SELECT a.role, a.status, t.approval_status AS approval

@@ -259,7 +259,15 @@ export async function signInWithEmail(
 ): Promise<SignInResult> {
   const email = normaliseEmail(input.email);
   const keys = { kind: 'email' as const, identifier: email, ip: input.ip };
-  const throttle = await checkThrottle(sql, keys, now);
+  // Performance (27 Dec 2026): the lock check and the account lookup are read together. The order
+  // that matters is kept: no password is verified while either lock is on.
+  const [throttle, [account]] = await Promise.all([
+    checkThrottle(sql, keys, now),
+    sql<
+      Array<{ id: string; role: string; status: string; credential_version: number; password_hash: string | null }>
+    >`SELECT id, role, status, credential_version, password_hash FROM accounts
+      WHERE email = ${email} AND role = ANY(${ADULT_ROLES})`,
+  ]);
   if (throttle.blocked) {
     return {
       ok: false,
@@ -267,10 +275,6 @@ export async function signInWithEmail(
       retryAfterSeconds: throttle.retryAfterSeconds,
     };
   }
-  const [account] = await sql<
-    Array<{ id: string; role: string; status: string; credential_version: number; password_hash: string | null }>
-  >`SELECT id, role, status, credential_version, password_hash FROM accounts
-    WHERE email = ${email} AND role = ANY(${ADULT_ROLES})`;
   const valid = await verifyPassword(account?.password_hash, input.password.slice(0, 256));
   if (!account || !valid) {
     const locked = await recordFailure(sql, keys, now);
@@ -281,23 +285,34 @@ export async function signInWithEmail(
     );
     return locked ? { ok: false, reason: 'locked', retryAfterSeconds: 15 * 60 } : { ok: false, reason: 'invalid' };
   }
-  await recordSuccess(sql, keys);
-  if (account.status === 'pending_email') return { ok: false, reason: 'not_confirmed' };
+  // Performance (27 Dec 2026): clearing the counter and writing the audit record run together;
+  // both finish before the result is returned, exactly as before.
+  const cleared = recordSuccess(sql, keys);
+  if (account.status === 'pending_email') {
+    await cleared;
+    return { ok: false, reason: 'not_confirmed' };
+  }
   if (account.status === 'suspended' || account.status === 'deactivated') {
-    await writeAudit(
-      sql,
-      { type: 'SIGN_IN', outcome: 'denied', subjectId: account.id, details: { status: account.status } },
-      now,
-    );
+    await Promise.all([
+      cleared,
+      writeAudit(
+        sql,
+        { type: 'SIGN_IN', outcome: 'denied', subjectId: account.id, details: { status: account.status } },
+        now,
+      ),
+    ]);
     return { ok: false, reason: 'inactive' };
   }
   // Super Admin (and later Admins) continue to the second-factor step (M-26) before any admin
   // page opens: their session starts without `mfa_verified_at` (OC-50, server/authz.ts).
-  await writeAudit(
-    sql,
-    { type: 'SIGN_IN', outcome: 'success', subjectId: account.id, actorId: account.id, details: { method: 'email' } },
-    now,
-  );
+  await Promise.all([
+    cleared,
+    writeAudit(
+      sql,
+      { type: 'SIGN_IN', outcome: 'success', subjectId: account.id, actorId: account.id, details: { method: 'email' } },
+      now,
+    ),
+  ]);
   return {
     ok: true,
     account: {
