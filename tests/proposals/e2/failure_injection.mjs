@@ -9,7 +9,7 @@ import { join } from 'node:path';
 
 const root = new URL('../../../', import.meta.url).pathname;
 const FWD = join(root, 'db/drafts/e2_english_content.PROPOSED.rev4.sql');
-const RES = join(root, 'db/drafts/e2_sense_restores.PROPOSED.rev1.sql');
+const RES = join(root, 'db/drafts/e2_sense_restores.PROPOSED.rev2.sql');
 const fwd = readFileSync(FWD, 'utf8');
 const res = readFileSync(RES, 'utf8');
 
@@ -169,20 +169,54 @@ const cases = [
       ),
   ],
   [
-    'F16 restores: PUBLIC EXECUTE revoke removed',
+    'F16 restores: restore function granted to PUBLIC',
+    'res',
+    (t) => t + '\nGRANT EXECUTE ON FUNCTION english.sense_restore_add(bytea, text, text, text, text) TO PUBLIC;\n',
+  ],
+  [
+    'F17 restores: manifest disposition check removed',
     'res',
     (t) =>
       replaceOnce(
         t,
-        'REVOKE EXECUTE ON FUNCTION english.sense_restores_before_write(), english.sense_restore_add(bytea, text, text, text, text),\n  english.sense_restore_retire(bytea, uuid, text), english.active_restores(), english.sense_restores_for_review(bytea) FROM PUBLIC;',
+        "    IF disp <> 'RESTORE' THEN\n      RAISE EXCEPTION 'the review disposition for this pair is %, not RESTORE', disp USING ERRCODE = 'check_violation';\n    END IF;\n",
         '',
       ),
   ],
   [
-    'F17 restores: review reference no longer tied to its own sense',
+    'F18 restores: manifest foreign key removed',
     'res',
     (t) =>
-      replaceOnce(t, "  CONSTRAINT sense_restores_ref_matches CHECK (split_part(review_ref, ':', 2) = synset),\n", ''),
+      replaceOnce(
+        t,
+        '  CONSTRAINT sense_restores_manifest FOREIGN KEY (review_version, lemma, synset)\n    REFERENCES english.review_manifest (version, lemma, synset),\n',
+        '',
+      ),
+  ],
+  [
+    'F19 restores: retire-on-block trigger does nothing',
+    'res',
+    (t) =>
+      replaceOnce(
+        t,
+        '           WHERE lemma = NEW.lemma AND retired_at IS NULL AND (NEW.synset IS NULL OR synset = NEW.synset)',
+        '           WHERE false AND lemma = NEW.lemma',
+      ),
+  ],
+  [
+    'F20 restores: manifest checksum not verified',
+    'res',
+    (t) => replaceOnce(t, '  IF computed IS DISTINCT FROM p_sha256 THEN', '  IF false THEN'),
+  ],
+  [
+    'F21 restores: manifest no longer frozen against updates',
+    'res',
+    (t) =>
+      replaceOnce(
+        t,
+        "  IF TG_OP = 'INSERT' AND current_setting('aa.review_load', true) = txid_current()::text THEN",
+        "  IF TG_OP = 'UPDATE' OR (TG_OP = 'INSERT' AND current_setting('aa.review_load', true) = txid_current()::text) THEN",
+      ),
   ],
 ];
 

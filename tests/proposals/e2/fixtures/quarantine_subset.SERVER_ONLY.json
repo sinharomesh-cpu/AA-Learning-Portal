@@ -1,0 +1,109 @@
+{
+  "faeces": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "feces": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "gorilla": {
+    "02483486-n": {
+      "d": "largest anthropoid ape; terrestrial and vegetarian; of forests of central west Africa",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "insect": {
+    "02162607-n": {
+      "d": "small air-breathing arthropod",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "kill": {
+    "00356019-v": {
+      "d": "cause to cease operating",
+      "p": "verb",
+      "x": ["kill the engine"]
+    },
+    "00356178-v": {
+      "d": "tire out completely",
+      "p": "verb",
+      "x": ["The daily stress of her work is killing her"]
+    },
+    "00479761-v": {
+      "d": "mark for deletion, rub off, or erase",
+      "p": "verb",
+      "x": ["kill these lines in the President's speech"]
+    },
+    "01326622-v": {
+      "d": "cause to die; put to death, usually intentionally or knowingly",
+      "p": "verb",
+      "x": ["This man killed several people when he tried to rob a bank", "The farmer killed a pig for the holidays"]
+    },
+    "01328218-v": {
+      "d": "cause the death of, without intention",
+      "p": "verb",
+      "x": ["She was killed in the collision of three cars"]
+    },
+    "01328456-v": {
+      "d": "deprive of life",
+      "p": "verb",
+      "x": ["AIDS has killed thousands in Africa"]
+    },
+    "02754370-v": {
+      "d": "be fatal",
+      "p": "verb",
+      "x": ["cigarettes kill", "drunken driving kills"]
+    }
+  },
+  "pee": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "piddle": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "stool": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "urine": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "water": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "weewee": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  }
+}

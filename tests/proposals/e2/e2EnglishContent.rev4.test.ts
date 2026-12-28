@@ -1,28 +1,37 @@
 /**
- * PROPOSAL EVIDENCE ONLY: tests for E-2 SQL Revision 4 and the DG-SAFE-4 sense-restores design (rev 1).
+ * PROPOSAL EVIDENCE ONLY: tests for E-2 SQL Revision 4 and the DG-SAFE-4 sense-restores design (rev 2).
  * Not a migration and not part of the application. Runs against a throwaway database that this file
  * creates and drops, owned by a NON-SUPERUSER object owner (`aa_e2_owner`); every application call runs as
  * `aa_runtime`; superuser access is used only to create the database and the cluster roles.
  * Test IDs: E2-T01..T20 and E2-S01..S10, E2-L1 are the 27 Revision 3 tests, ported to the `english` schema
  * and the non-superuser model without weakening any assertion; E2-A01..A07 are the trusted-schema and
- * ownership tests; E2-R01..R10 are the sense-restore tests.
+ * ownership tests; E2-R01..R13 are the sense-restore and pinned review-manifest tests; E2-D01..D07 run the
+ * reference lookup (dictionaryLookup.reference.ts) against the database, proving that a restore reaches the
+ * actual dictionary result only for its exact authorised (word, sense) pair.
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { migrate } from '../../../scripts/db-migrate.mjs';
+import { lookupWord, NOT_FOUND, type Quarantine, type StaticData } from './dictionaryLookup.reference';
 
 type Sql = postgres.Sql<Record<string, unknown>>;
 const path = (env: string, fallback: string) =>
   process.env[env] ?? new URL(`../../../db/drafts/${fallback}`, import.meta.url).pathname;
 const FORWARD = readFileSync(path('E2_FORWARD_SQL', 'e2_english_content.PROPOSED.rev4.sql'), 'utf8');
 const ROLLBACK = readFileSync(path('E2_ROLLBACK_SQL', 'e2_english_content_rollback.PROPOSED.rev4.sql'), 'utf8');
-const RESTORES = readFileSync(path('E2_RESTORES_SQL', 'e2_sense_restores.PROPOSED.rev1.sql'), 'utf8');
+const RESTORES = readFileSync(path('E2_RESTORES_SQL', 'e2_sense_restores.PROPOSED.rev2.sql'), 'utf8');
 const RESTORES_ROLLBACK = readFileSync(
-  path('E2_RESTORES_ROLLBACK_SQL', 'e2_sense_restores_rollback.PROPOSED.rev1.sql'),
+  path('E2_RESTORES_ROLLBACK_SQL', 'e2_sense_restores_rollback.PROPOSED.rev2.sql'),
   'utf8',
 );
+const MANIFEST = readFileSync(path('E2_MANIFEST_SQL', 'dgsafe_v3.1.1_review_manifest.data.PROPOSED.sql'), 'utf8');
+const V = 'DG-SAFE-v3.1.1';
+const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
+const STATIC: StaticData = fixture('static_subset.json');
+const QUARANTINE: Quarantine = fixture('quarantine_subset.SERVER_ONLY.json');
+const HELD = new Set(['pee']); // DEFINE holds that appear in the fixtures
 
 const adminUrl: string = process.env.DATABASE_URL ?? '';
 if (!adminUrl) throw new Error('Set DATABASE_URL to a Postgres admin connection (throwaway server only).');
@@ -135,6 +144,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
     await own.unsafe(RESTORES_ROLLBACK);
     expect(await own`SELECT to_regclass('english.sense_restores') IS NULL AS gone`).toEqual([{ gone: true }]);
     await own.unsafe(RESTORES);
+    await own.unsafe(MANIFEST);
     sa = await session(superadmin);
   });
 
@@ -436,7 +446,11 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
     );
     await expect(own`DELETE FROM english.blocklist WHERE id = ${block}`).rejects.toThrow(/never deleted/);
     await expect(own`TRUNCATE english.core_entries`).rejects.toThrow(/never truncated/);
-    await expect(own`TRUNCATE english.blocklist`).rejects.toThrow(/never truncated/);
+    // Refused either by the TRUNCATE trigger or, now that restores reference blocks, by the foreign key
+    // check that PostgreSQL runs first. Either way nothing is removed.
+    const blocksBefore = (await own`SELECT count(*)::int AS c FROM english.blocklist`)[0]!.c;
+    await expect(own`TRUNCATE english.blocklist`).rejects.toThrow(/never truncated|cannot truncate a table referenced/);
+    expect((await own`SELECT count(*)::int AS c FROM english.blocklist`)[0]!.c).toBe(blocksBefore);
     await expect(own`DELETE FROM english.levels`).rejects.toThrow(/reviewed migration/);
     await expect(asOwnerWithMarker(`DELETE FROM english.core_entries WHERE id = '${id}'`)).rejects.toThrow(
       /never deleted/,
@@ -501,7 +515,6 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       CREATE FUNCTION public.e2_test_fail_audit() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF NEW.event_type LIKE 'ENGLISH\\_%' THEN RAISE EXCEPTION 'audit store unavailable (test)'; END IF; RETURN NEW; END $$;
       CREATE TRIGGER e2_test_fail_audit BEFORE INSERT ON public.audit_events FOR EACH ROW EXECUTE FUNCTION public.e2_test_fail_audit();`);
-    const lemma = w();
     try {
       await expect(app`SELECT english.entry_approve(${sa}, ${id})`).rejects.toThrow(/audit store unavailable/);
       await expect(app`SELECT english.block_add(${sa}, ${w()}, NULL, 'other')`).rejects.toThrow(
@@ -509,7 +522,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       );
       await expect(draft(sa, w())).rejects.toThrow(/audit store unavailable/);
       await expect(
-        app`SELECT english.sense_restore_add(${sa}, ${lemma}, '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'Neutral meaning.')`,
+        app`SELECT english.sense_restore_add(${sa}, ${V}, 'kill', '00356019-v', 'Neutral meaning.')`,
       ).rejects.toThrow(/audit store unavailable/);
     } finally {
       await own.unsafe(
@@ -518,7 +531,9 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
     }
     expect(await row(id)).toMatchObject({ status: 'draft', approved_by: null, approved_at: null });
     expect(await audits('ENGLISH_ENTRY_APPROVED', 'entry_id', id)).toHaveLength(0);
-    expect(await own`SELECT 1 FROM english.sense_restores WHERE lemma = ${lemma}`).toHaveLength(0);
+    expect(await own`SELECT 1 FROM english.sense_restores WHERE lemma = 'kill' AND synset = '00356019-v'`).toHaveLength(
+      0,
+    );
   });
 
   it('E2-T14 concurrent approvals of two drafts for the same meaning: exactly one wins', async () => {
@@ -552,7 +567,12 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       `DELETE FROM english.blocklist WHERE id = '${block}'`,
       `TRUNCATE english.blocklist`,
       `UPDATE english.levels SET max_grade = 12`,
-      `INSERT INTO english.sense_restores (lemma, synset, review_ref, reason, added_by) VALUES ('xx', '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'r', '${superadmin}')`,
+      `INSERT INTO english.sense_restores (review_version, lemma, synset, reason, added_by) VALUES ('${V}', 'insect', '02162607-n', 'r', '${superadmin}')`,
+      `SELECT * FROM english.review_manifest`,
+      `SELECT * FROM english.review_versions`,
+      `UPDATE english.review_manifest SET pair_disposition = 'RESTORE'`,
+      `INSERT INTO english.review_versions (version, manifest_sha256, source_commit, pair_count) VALUES ('DG-SAFE-v9', repeat('0', 64), repeat('0', 40), 1)`,
+      `SELECT english.review_version_load('DG-SAFE-v9', repeat('0', 64), repeat('0', 40), ARRAY[]::english.review_manifest_row[])`,
     ]) {
       await expect(
         asRuntime((tx) => tx.unsafe(q)),
@@ -567,7 +587,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       `INSERT INTO english.core_entries (lemma, part_of_speech, level, meaning, created_by) VALUES ('forged', 'noun', 'beginner', 'M.', '${superadmin}')`,
       `UPDATE english.core_entries SET status = 'approved', approved_by = '${superadmin}' WHERE id = '${id}'`,
       `INSERT INTO english.blocklist (lemma, reason, added_by) VALUES ('forged', 'other', '${superadmin}')`,
-      `INSERT INTO english.sense_restores (lemma, synset, review_ref, reason, added_by) VALUES ('forged', '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'r', '${superadmin}')`,
+      `INSERT INTO english.sense_restores (review_version, lemma, synset, reason, added_by) VALUES ('${V}', 'insect', '02162607-n', 'r', '${superadmin}')`,
     ]) {
       await expect(
         asRuntime(async (tx) => {
@@ -694,7 +714,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       `SELECT * FROM english.active_blocks()`,
       `SELECT * FROM english.active_restores()`,
       `SELECT english.entry_approve('\\x00'::bytea, gen_random_uuid())`,
-      `SELECT english.sense_restore_add('\\x00'::bytea, 'x', '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'r')`,
+      `SELECT english.sense_restore_add('\\x00'::bytea, '${V}', 'insect', '02162607-n', 'r')`,
     ]) {
       await expect(nob.unsafe(q), q).rejects.toMatchObject({ code: '42501' });
     }
@@ -709,7 +729,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
              EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x WHERE x.grantee = 0) AS public_exec,
              has_function_privilege('aa_runtime', p.oid, 'EXECUTE') AS runtime_exec
       FROM pg_proc p WHERE p.pronamespace = 'english'::regnamespace ORDER BY 1`;
-    expect(fns.length).toBe(22);
+    expect(fns.length).toBe(25);
     expect(fns.filter((f) => !f.path).map((f) => f.name)).toEqual([]);
     expect(fns.filter((f) => f.public_exec).map((f) => f.name)).toEqual([]);
     const granted = [
@@ -738,6 +758,8 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       { t: 'core_entries', any: false, sel: false },
       { t: 'entries_for_children', any: false, sel: true },
       { t: 'levels', any: false, sel: true },
+      { t: 'review_manifest', any: false, sel: false },
+      { t: 'review_versions', any: false, sel: false },
       { t: 'sense_restores', any: false, sel: false },
     ]);
   });
@@ -754,28 +776,27 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
   });
 
   // ------------------------------------------------------------ DG-SAFE-4 sense restores (new)
-  it('E2-R01 an authorised restore records the word, sense, review decision, reason and Super Admin; audited', async () => {
-    const lemma = w();
+  it('E2-R01 an authorised restore records the review version, word, sense, reason and Super Admin; audited', async () => {
     const { id } = (
-      await app`SELECT english.sense_restore_add(${sa}, ${lemma}, '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'Neutral meaning (insect).') AS id`
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, 'insect', '02162607-n', 'Neutral meaning (insect).') AS id`
     )[0]!;
     const [r] = await own`SELECT * FROM english.sense_restores WHERE id = ${id}`;
     expect(r).toMatchObject({
-      lemma,
+      review_version: V,
+      lemma: 'insect',
       synset: '02162607-n',
-      review_ref: 'DG-SAFE-v3.1:02162607-n',
       added_by: superadmin,
       retired_at: null,
     });
     const [a] = await audits('ENGLISH_SENSE_RESTORED', 'restore_id', id);
     expect(a!.actor_id).toBe(superadmin);
-    expect(a!.details).toMatchObject({ synset: '02162607-n', review_ref: 'DG-SAFE-v3.1:02162607-n' });
-    expect(await app`SELECT * FROM english.active_restores() WHERE lemma = ${lemma}`).toEqual([
-      { lemma, synset: '02162607-n' },
+    expect(a!.details).toMatchObject({ lemma: 'insect', synset: '02162607-n', review_version: V });
+    expect(await app`SELECT * FROM english.active_restores() WHERE lemma = 'insect'`).toEqual([
+      { lemma: 'insect', synset: '02162607-n' },
     ]);
   });
 
-  it('E2-R02 unauthorised restoration is refused: other roles, no MFA, revoked, expired, suspended', async () => {
+  it('E2-R02 unauthorised restoration is refused: other roles, no MFA, revoked, expired, stale, suspended', async () => {
     const parent = await adult('parent');
     for (const s of [
       await session(parent),
@@ -788,13 +809,12 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       await session(superadmin, { staleCredential: true }),
     ]) {
       await expect(
-        app`SELECT english.sense_restore_add(${s}, ${w()}, '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'r')`,
+        app`SELECT english.sense_restore_add(${s}, ${V}, 'gorilla', '02483486-n', 'r')`,
       ).rejects.toMatchObject({ code: '42501' });
     }
     await expect(app`SELECT * FROM english.sense_restores_for_review(${await session(parent)})`).rejects.toMatchObject({
       code: '42501',
     });
-    // The reviewer lists need the same live, MFA-verified Super Admin session as the write paths.
     for (const s of [
       await session(superadmin, { mfa: false }),
       await session(superadmin, { revoked: true }),
@@ -804,106 +824,319 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       await expect(app`SELECT * FROM english.sense_restores_for_review(${s})`).rejects.toMatchObject({ code: '42501' });
       await expect(app`SELECT * FROM english.entries_for_review(${s})`).rejects.toMatchObject({ code: '42501' });
     }
-  });
-
-  it('E2-R03 invalid restores are refused: word, sense, review reference, reason, and a reference to another sense', async () => {
-    for (const [lemma, synset, ref, reason] of [
-      ['Insect', '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'r'],
-      [w(), '2162607-n', 'DG-SAFE-v3.1:2162607-n', 'r'],
-      [w(), '02162607-n', 'review 162', 'r'],
-      [w(), '02162607-n', 'DG-SAFE-v3.1:02483486-n', 'r'],
-      [w(), '02162607-n', 'DG-SAFE-v3.1:02162607-n', ' '],
-    ]) {
+    await own`UPDATE public.accounts SET status = 'suspended' WHERE id = ${superadmin}`;
+    try {
       await expect(
-        app`SELECT english.sense_restore_add(${sa}, ${lemma}, ${synset}, ${ref}, ${reason})`,
-        `${lemma} ${synset} ${ref}`,
-      ).rejects.toMatchObject({ code: '23514' });
+        app`SELECT english.sense_restore_add(${sa}, ${V}, 'gorilla', '02483486-n', 'r')`,
+      ).rejects.toMatchObject({ code: '42501' });
+    } finally {
+      await own`UPDATE public.accounts SET status = 'active' WHERE id = ${superadmin}`;
     }
   });
 
-  it('E2-R04 one active restore per word and sense; a retired restore can be followed by a new one', async () => {
-    const lemma = w();
-    const { id } = (
-      await app`SELECT english.sense_restore_add(${sa}, ${lemma}, '02483486-n', 'DG-SAFE-v3.1:02483486-n', 'Neutral meaning.') AS id`
-    )[0]!;
+  it('E2-R03 only a RESTORE pair of a pinned review version can be restored (authoritative manifest)', async () => {
+    for (const [version, lemma, synset, why] of [
+      ['DG-SAFE-v9.9.9', 'gorilla', '02483486-n', 'version does not exist'],
+      [V, 'gorilla', '02162607-n', 'lemma does not belong to that synset'],
+      [V, 'insect', '99999999-n', 'synset not in the version'],
+      [V, 'notaword', '02483486-n', 'word not in the manifest'],
+    ]) {
+      await expect(
+        app`SELECT english.sense_restore_add(${sa}, ${version}, ${lemma}, ${synset}, 'r')`,
+        why,
+      ).rejects.toMatchObject({ code: '23503' });
+    }
+    for (const [lemma, synset, disp] of [
+      ['piss', '14879875-n', 'KEEP_HIDDEN'],
+      ['sex', '00845915-n', 'REVIEW_LATER'],
+      ['penis', '05534035-n', 'REPLACE'],
+      ['ass', '05566889-n', 'KEEP_HIDDEN'],
+    ]) {
+      const m = (
+        await own`SELECT pair_disposition FROM english.review_manifest WHERE version = ${V} AND lemma = ${lemma} AND synset = ${synset}`
+      )[0]!;
+      expect(m.pair_disposition, `${lemma} ${synset}`).toBe(disp);
+      await expect(
+        app`SELECT english.sense_restore_add(${sa}, ${V}, ${lemma}, ${synset}, 'r')`,
+        `${lemma} ${disp}`,
+      ).rejects.toThrow(new RegExp(`is ${disp}, not RESTORE`));
+    }
     await expect(
-      app`SELECT english.sense_restore_add(${sa}, ${lemma}, '02483486-n', 'DG-SAFE-v3.1:02483486-n', 'Again.')`,
-    ).rejects.toMatchObject({ code: '23505' });
-    await app`SELECT english.sense_restore_retire(${sa}, ${id}, 'Withdrawn.')`;
-    await app`SELECT english.sense_restore_add(${sa}, ${lemma}, '02483486-n', 'DG-SAFE-v3.1:02483486-n', 'Restored again after review.')`;
-    expect(await audits('ENGLISH_SENSE_RESTORE_RETIRED', 'restore_id', id)).toHaveLength(1);
+      app`SELECT english.sense_restore_add(${sa}, ${V}, 'gorilla', '02483486-n', ' ')`,
+    ).rejects.toMatchObject({ code: '23514' });
   });
 
-  it('E2-R05 retirement happens once; restores are never deleted or truncated; content is immutable', async () => {
+  it('E2-R04 the review manifest is pinned: checksum-verified on load, immutable, one load per version', async () => {
+    const [pin] = await own<Array<{ n: number; sha: string }>>`
+      SELECT pair_count AS n, manifest_sha256 AS sha FROM english.review_versions WHERE version = ${V}`;
+    const { n, sha } = pin!;
+    expect(n).toBe(993);
+    expect(await own`SELECT count(*)::int AS c FROM english.review_manifest WHERE version = ${V}`).toEqual([
+      { c: 993 },
+    ]);
+    await expect(
+      own`SELECT english.review_version_load('DG-SAFE-v9', ${sha as string}, repeat('a', 40), ARRAY[ROW('insect', '02162607-n', 'RESTORE')::english.review_manifest_row])`,
+    ).rejects.toThrow(/checksum mismatch/);
+    await expect(own.unsafe(MANIFEST)).rejects.toMatchObject({ code: '23505' });
+    await expect(
+      own`UPDATE english.review_manifest SET pair_disposition = 'RESTORE' WHERE lemma = 'piss'`,
+    ).rejects.toThrow(/pinned/);
+    await expect(own`DELETE FROM english.review_manifest WHERE lemma = 'piss'`).rejects.toThrow(/pinned/);
+    await expect(
+      own`INSERT INTO english.review_manifest (version, lemma, synset, pair_disposition) VALUES (${V}, 'piss', '00000001-n', 'RESTORE')`,
+    ).rejects.toThrow(/pinned/);
+    await expect(own`TRUNCATE english.review_manifest`).rejects.toThrow(/pinned|cannot truncate a table referenced/);
+    expect(await own`SELECT count(*)::int AS c FROM english.review_manifest WHERE version = ${V}`).toEqual([
+      { c: 993 },
+    ]);
+    await expect(own`UPDATE english.review_versions SET manifest_sha256 = repeat('0', 64)`).rejects.toThrow(/pinned/);
+  });
+
+  it('E2-R05 one active restore per word and sense; a retired restore can be followed by a fresh one', async () => {
     const { id } = (
-      await app`SELECT english.sense_restore_add(${sa}, ${w()}, '14878449-n', 'DG-SAFE-v3.1:14878449-n', 'Neutral meaning.') AS id`
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, 'gorilla', '02483486-n', 'Neutral meaning.') AS id`
     )[0]!;
-    await app`SELECT english.sense_restore_retire(${sa}, ${id}, 'Done.')`;
+    await expect(
+      app`SELECT english.sense_restore_add(${sa}, ${V}, 'gorilla', '02483486-n', 'Again.')`,
+    ).rejects.toMatchObject({ code: '23505' });
+    await app`SELECT english.sense_restore_retire(${sa}, ${id}, 'Withdrawn.')`;
     await expect(app`SELECT english.sense_restore_retire(${sa}, ${id}, 'Again.')`).rejects.toThrow(
       /only an active restore/,
     );
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'gorilla', '02483486-n', 'Restored again after review.')`;
+    expect(await audits('ENGLISH_SENSE_RESTORE_RETIRED', 'restore_id', id)).toHaveLength(1);
+  });
+
+  it('E2-R06 restores are never deleted or truncated; content is immutable', async () => {
+    const { id } = (
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, 'faeces', '14878449-n', 'Neutral meaning.') AS id`
+    )[0]!;
     await expect(own`DELETE FROM english.sense_restores WHERE id = ${id}`).rejects.toThrow(/never deleted/);
     await expect(own`TRUNCATE english.sense_restores`).rejects.toThrow(/never truncated/);
-    const { id: id2 } = (
-      await app`SELECT english.sense_restore_add(${sa}, ${w()}, '14878449-n', 'DG-SAFE-v3.1:14878449-n', 'Neutral meaning.') AS id`
-    )[0]!;
     for (const set of [
-      `synset = '02162607-n', review_ref = 'DG-SAFE-v3.1:02162607-n'`,
-      `lemma = 'other'`,
+      `synset = '02162607-n', lemma = 'insect'`,
       `reason = 'Changed.'`,
+      `review_version = '${V}'`,
       `added_by = '${await adult('admin')}'`,
     ]) {
       await expect(
-        asOwnerWithMarker(`UPDATE english.sense_restores SET ${set} WHERE id = '${id2}'`),
+        asOwnerWithMarker(`UPDATE english.sense_restores SET ${set} WHERE id = '${id}'`),
         set,
       ).rejects.toMatchObject({ code: '23514' });
     }
-    await expect(own`UPDATE english.sense_restores SET reason = 'x' WHERE id = ${id2}`).rejects.toThrow(
+    await expect(own`UPDATE english.sense_restores SET reason = 'x' WHERE id = ${id}`).rejects.toThrow(
       /reviewed functions/,
     );
   });
 
-  it('E2-R06 a block always wins: restoring a blocked word or sense is refused; a later block hides the restore', async () => {
-    const blocked = w();
-    await app`SELECT english.block_add(${sa}, ${blocked}, NULL, 'profanity')`;
-    await expect(
-      app`SELECT english.sense_restore_add(${sa}, ${blocked}, '14879875-n', 'DG-SAFE-v3.1:14879875-n', 'r')`,
-    ).rejects.toThrow(/block always wins/);
-    const senseBlocked = w();
-    await app`SELECT english.block_add(${sa}, ${senseBlocked}, '14879875-n', 'other')`;
-    await expect(
-      app`SELECT english.sense_restore_add(${sa}, ${senseBlocked}, '14879875-n', 'DG-SAFE-v3.1:14879875-n', 'r')`,
-    ).rejects.toThrow(/block always wins/);
-    const later = w();
-    await app`SELECT english.sense_restore_add(${sa}, ${later}, '14879875-n', 'DG-SAFE-v3.1:14879875-n', 'Neutral meaning (urine).')`;
-    expect(await app`SELECT 1 FROM english.active_restores() WHERE lemma = ${later}`).toHaveLength(1);
-    await app`SELECT english.block_add(${sa}, ${later}, NULL, 'other')`;
-    expect(await app`SELECT 1 FROM english.active_restores() WHERE lemma = ${later}`).toHaveLength(0);
+  it('E2-R07 a block always wins: restoring a blocked word or sense is refused', async () => {
+    await app`SELECT english.block_add(${sa}, 'stool', NULL, 'other')`;
+    await expect(app`SELECT english.sense_restore_add(${sa}, ${V}, 'stool', '14878449-n', 'r')`).rejects.toThrow(
+      /block always wins/,
+    );
+    await app`SELECT english.block_add(${sa}, 'feces', '14878449-n', 'other')`;
+    await expect(app`SELECT english.sense_restore_add(${sa}, ${V}, 'feces', '14878449-n', 'r')`).rejects.toThrow(
+      /block always wins/,
+    );
   });
 
-  it('E2-R07 a forged writer marker cannot create a restore as the runtime role; as the owner it still cannot bypass a block', async () => {
-    const lemma = w();
-    await app`SELECT english.block_add(${sa}, ${lemma}, NULL, 'profanity')`;
+  it('E2-R08 adding a block retires the restores it covers, audited; lifting the block does not bring them back', async () => {
+    const { id } = (
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, 'kill', '01326622-v', 'Core meaning.') AS id`
+    )[0]!;
+    const { id: other } = (
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, 'kill', '02754370-v', 'Core meaning.') AS id`
+    )[0]!;
+    // A sense block retires only its own pair.
+    const { id: b1 } = (await app`SELECT english.block_add(${sa}, 'kill', '01326622-v', 'other') AS id`)[0]!;
+    expect((await own`SELECT retired_by_block, retired_by FROM english.sense_restores WHERE id = ${id}`)[0]).toEqual({
+      retired_by_block: b1,
+      retired_by: superadmin,
+    });
+    expect((await own`SELECT retired_at FROM english.sense_restores WHERE id = ${other}`)[0]!.retired_at).toBeNull();
+    expect((await audits('ENGLISH_SENSE_RESTORE_RETIRED', 'restore_id', id))[0]!.details).toMatchObject({
+      cause: 'block_added',
+      block_id: b1,
+    });
+    await app`SELECT english.block_lift(${sa}, ${b1}, 'Reviewed.')`;
+    expect(await app`SELECT synset FROM english.active_restores() WHERE lemma = 'kill' ORDER BY 1`).toEqual([
+      { synset: '02754370-v' },
+    ]);
+    // A whole-word block retires every active restore of the word.
+    const { id: b2 } = (await app`SELECT english.block_add(${sa}, 'kill', NULL, 'other') AS id`)[0]!;
+    expect(
+      (await own`SELECT retired_by_block FROM english.sense_restores WHERE id = ${other}`)[0]!.retired_by_block,
+    ).toBe(b2);
+    await app`SELECT english.block_lift(${sa}, ${b2}, 'Reviewed.')`;
+    expect(await app`SELECT * FROM english.active_restores() WHERE lemma = 'kill'`).toEqual([]);
+  });
+
+  it('E2-R09 a forged writer marker cannot create a restore as the runtime role; as the owner it still cannot bypass the manifest or a block', async () => {
     await expect(
       own.begin(async (tx) => {
         await tx.unsafe(`SELECT set_config('aa.english_writer', '${superadmin}:' || txid_current()::text, true)`);
-        await tx`INSERT INTO english.sense_restores (lemma, synset, review_ref, reason, added_by) VALUES (${lemma}, '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'r', ${superadmin})`;
+        await tx`INSERT INTO english.sense_restores (review_version, lemma, synset, reason, added_by) VALUES (${V}, 'piss', '14879875-n', 'r', ${superadmin})`;
+      }),
+    ).rejects.toThrow(/is KEEP_HIDDEN, not RESTORE/);
+    await expect(
+      own.begin(async (tx) => {
+        await tx.unsafe(`SELECT set_config('aa.english_writer', '${superadmin}:' || txid_current()::text, true)`);
+        await tx`INSERT INTO english.sense_restores (review_version, lemma, synset, reason, added_by) VALUES (${V}, 'stool', '14878449-n', 'r', ${superadmin})`;
       }),
     ).rejects.toThrow(/block always wins/);
   });
 
-  it('E2-R08 the reviewer list shows every restore to the Super Admin only', async () => {
-    const lemma = w();
-    await app`SELECT english.sense_restore_add(${sa}, ${lemma}, '02162607-n', 'DG-SAFE-v3.1:02162607-n', 'Neutral meaning.')`;
+  it('E2-R10 the reviewer list shows every restore to the Super Admin only', async () => {
     const rows =
-      await app`SELECT lemma, synset, review_ref FROM english.sense_restores_for_review(${sa}) WHERE lemma = ${lemma}`;
-    expect(rows).toEqual([{ lemma, synset: '02162607-n', review_ref: 'DG-SAFE-v3.1:02162607-n' }]);
+      await app`SELECT lemma, synset, review_version FROM english.sense_restores_for_review(${sa}) WHERE lemma = 'insect'`;
+    expect(rows).toEqual([{ lemma: 'insect', synset: '02162607-n', review_version: V }]);
   });
 
-  it('E2-R09 restores rollback is refused once a restore exists; the Revision 4 rollback is refused while restores are installed', async () => {
+  // ------------------------------------------------------------ restore reaches the actual result (reference lookup)
+  const deps = () => ({ sql: app, staticData: STATIC, quarantine: QUARANTINE, held: HELD });
+
+  it('E2-D01 a hidden pair is not in the result until it is restored; then only that pair appears', async () => {
+    expect(await lookupWord('urine', deps())).toEqual(NOT_FOUND);
+    const before = await lookupWord('water', deps());
+    expect(before.status === 'found' && before.senses.some((s) => s.id === '14879875-n')).toBe(false);
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'urine', '14879875-n', 'Curriculum word (DG-SAFE v3.1.1 launch blocker).')`;
+    const r = await lookupWord('urine', deps());
+    expect(r).toMatchObject({
+      status: 'found',
+      word: 'urine',
+      senses: [{ id: '14879875-n', definition: 'liquid excretory product', restored: true }],
+    });
+    // Other words of the same WordNet group stay hidden for that sense.
+    for (const w of ['water', 'weewee', 'piddle']) {
+      const o = await lookupWord(w, deps());
+      expect(o.status === 'found' ? o.senses.map((s) => s.id) : [], w).not.toContain('14879875-n');
+    }
+  });
+
+  it('E2-D02 an approved whole-word block (DG-SAFE-3) and a DEFINE hold win over any restore in the group', async () => {
+    await app`SELECT english.block_add(${sa}, 'piss', NULL, 'profanity')`;
+    expect(await lookupWord('piss', deps())).toEqual(NOT_FOUND);
+    await expect(app`SELECT english.sense_restore_add(${sa}, ${V}, 'piss', '14879875-n', 'r')`).rejects.toThrow(
+      /not RESTORE|block always wins/,
+    );
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'pee', '14879875-n', 'r')`;
+    expect(await lookupWord('pee', deps())).toEqual(NOT_FOUND); // held until its AA Pro meaning is approved (DEFINE)
+  });
+
+  it('E2-D03 restore, add block, lift block, look up: the old restore does not come back; a fresh restore does', async () => {
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'faeces', '14878449-n', 'Curriculum word.')`.catch(
+      () => undefined,
+    );
+    expect((await lookupWord('faeces', deps())).status).toBe('found');
+    const { id: block } = (await app`SELECT english.block_add(${sa}, 'faeces', NULL, 'other') AS id`)[0]!;
+    expect(await lookupWord('faeces', deps())).toEqual(NOT_FOUND);
+    await app`SELECT english.block_lift(${sa}, ${block}, 'Reviewed: safe.')`;
+    expect(await lookupWord('faeces', deps())).toEqual(NOT_FOUND);
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'faeces', '14878449-n', 'Fresh Super Admin decision after the block was lifted.')`;
+    expect(await lookupWord('faeces', deps())).toMatchObject({
+      status: 'found',
+      senses: [{ id: '14878449-n', restored: true }],
+    });
+  });
+
+  it('E2-D04 a sense block hides only that pair; the word keeps its other senses', async () => {
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'kill', '00356178-v', 'Core meaning.')`;
+    let r = await lookupWord('kill', deps());
+    expect(r.status === 'found' && r.senses.some((s) => s.id === '00356178-v' && s.restored)).toBe(true);
+    const shown = r.status === 'found' ? r.senses.filter((s) => !s.restored).length : 0;
+    await app`SELECT english.block_add(${sa}, 'kill', '00356178-v', 'other')`;
+    r = await lookupWord('kill', deps());
+    expect(r.status === 'found' ? r.senses.map((s) => s.id) : []).not.toContain('00356178-v');
+    expect(r.status === 'found' ? r.senses.filter((s) => !s.restored).length : -1).toBe(shown);
+  });
+
+  it('E2-D05 nothing from the quarantine appears for a pair that is not restored', async () => {
+    const restored = new Set(
+      (await app<{ lemma: string; synset: string }[]>`SELECT * FROM english.active_restores()`).map(
+        (r) => `${r.lemma}|${r.synset}`,
+      ),
+    );
+    for (const [word, senses] of Object.entries(QUARANTINE)) {
+      const out = JSON.stringify(await lookupWord(word, deps()));
+      for (const [synset, q] of Object.entries(senses)) {
+        if (!restored.has(`${word}|${synset}`))
+          expect(out.includes(q.d) && out.includes(synset), `${word} ${synset}`).toBe(false);
+      }
+    }
+  });
+
+  it('E2-D06 an approved AA Pro meaning comes first and is labelled separately from WordNet senses', async () => {
+    const id = await draft(sa, 'insect');
+    await app`SELECT english.entry_approve(${sa}, ${id})`;
+    const r = await lookupWord('insect', deps());
+    expect(r).toMatchObject({
+      status: 'found',
+      reviewed: [{ meaning: 'A simple meaning.' }],
+      senses: [{ id: '02162607-n', restored: true }],
+    });
+  });
+
+  it('E2-D07 invalid input and unknown words give the constant reply, never echoing the input', async () => {
+    for (const q of ['', '!!', 'a'.repeat(41), 'zzqxv', 'Piss']) {
+      const r = await lookupWord(q, deps());
+      expect(r).toEqual(NOT_FOUND);
+      if (q) expect(JSON.stringify(r).toLowerCase()).not.toContain(q.toLowerCase());
+    }
+  });
+
+  it('E2-R11 restores rollback is refused once a restore exists; the Revision 4 rollback is refused while restores are installed', async () => {
     await expect(own.unsafe(RESTORES_ROLLBACK)).rejects.toThrow(/rollback refused, nothing changed/);
     await expect(own.unsafe(ROLLBACK)).rejects.toThrow(/roll back e2_sense_restores first/);
     expect(await own`SELECT to_regclass('english.sense_restores') IS NOT NULL AS ok`).toEqual([{ ok: true }]);
+  });
+
+  it('E2-R12 the runtime role cannot read or load the manifest, or call the loader', async () => {
+    for (const q of [
+      `SELECT * FROM english.review_manifest`,
+      `SELECT english.review_version_load('x', 'y', 'z', ARRAY[]::english.review_manifest_row[])`,
+    ]) {
+      await expect(
+        asRuntime((tx) => tx.unsafe(q)),
+        q,
+      ).rejects.toMatchObject({ code: '42501' });
+    }
+  });
+
+  it('E2-R14 catalog: each restore is bound by foreign key to its pinned manifest row; the retire-on-block trigger exists', async () => {
+    const fk =
+      await own`SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conrelid = 'english.sense_restores'::regclass AND conname = 'sense_restores_manifest'`;
+    expect(fk).toEqual([
+      { d: 'FOREIGN KEY (review_version, lemma, synset) REFERENCES english.review_manifest(version, lemma, synset)' },
+    ]);
+    const trg =
+      await own`SELECT tgname FROM pg_trigger WHERE tgrelid = 'english.blocklist'::regclass AND NOT tgisinternal ORDER BY 1`;
+    expect(trg.map((t) => t.tgname)).toContain('blocklist_retire_restores');
+  });
+
+  it('E2-R15 defence in depth: with retire-on-block disabled, the read filter alone still hides a restore under a block', async () => {
+    await app`SELECT english.sense_restore_add(${sa}, ${V}, 'kill', '01328456-v', 'Core meaning.')`;
+    await own`ALTER TABLE english.blocklist DISABLE TRIGGER blocklist_retire_restores`;
+    try {
+      const { id } = (await app`SELECT english.block_add(${sa}, 'kill', '01328456-v', 'other') AS id`)[0]!;
+      expect(
+        (await own`SELECT retired_at FROM english.sense_restores WHERE lemma = 'kill' AND synset = '01328456-v'`)[0]!
+          .retired_at,
+      ).toBeNull();
+      expect(await app`SELECT * FROM english.active_restores() WHERE lemma = 'kill' AND synset = '01328456-v'`).toEqual(
+        [],
+      );
+      const r = await lookupWord('kill', deps());
+      expect(r.status === 'found' ? r.senses.map((s) => s.id) : []).not.toContain('01328456-v');
+      await app`SELECT english.block_lift(${sa}, ${id}, 'Reviewed.')`;
+    } finally {
+      await own`ALTER TABLE english.blocklist ENABLE TRIGGER blocklist_retire_restores`;
+    }
+  });
+
+  it('E2-R13 every restore in the database traces to a RESTORE row of its pinned manifest', async () => {
+    const bad = await own`SELECT r.id FROM english.sense_restores r LEFT JOIN english.review_manifest m
+      ON (m.version, m.lemma, m.synset) = (r.review_version, r.lemma, r.synset) WHERE m.pair_disposition IS DISTINCT FROM 'RESTORE'`;
+    expect(bad).toEqual([]);
   });
 
   it('E2-T15 rollback is refused, and changes nothing, once content exists', async () => {

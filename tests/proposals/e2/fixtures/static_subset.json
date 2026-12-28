@@ -1,0 +1,284 @@
+{
+  "happy": [
+    {
+      "f": ["happier", "happiest"],
+      "p": "adjective",
+      "s": [
+        {
+          "ant": ["unhappy"],
+          "d": "enjoying or showing or marked by joy or pleasure",
+          "id": "01151786-a",
+          "syn": [],
+          "x": ["a happy smile", "spent many happy days on the beach"]
+        },
+        {
+          "ant": [],
+          "d": "marked by good fortune",
+          "id": "01052105-s",
+          "syn": ["felicitous"],
+          "x": ["a felicitous life", "a happy outcome"]
+        },
+        {
+          "ant": [],
+          "d": "eagerly disposed to act or to be of service",
+          "id": "02576313-s",
+          "syn": ["glad"],
+          "x": ["glad to help"]
+        },
+        {
+          "ant": [],
+          "d": "well expressed and to the point",
+          "id": "01003861-s",
+          "syn": ["well-chosen"],
+          "x": ["a happy turn of phrase", "a few well-chosen words"]
+        }
+      ]
+    }
+  ],
+  "kill": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "the act of terminating a life",
+          "id": "00219879-n",
+          "syn": ["killing", "putting to death"],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "the destruction of an enemy plane or ship or tank or missile",
+          "id": "00218460-n",
+          "syn": [],
+          "x": ["the pilot reported two kills during the mission"]
+        },
+        {
+          "ant": [],
+          "d": "the body of an animal, or bodies of animals, killed by a person or another animal",
+          "id": "01325752-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    },
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "thwart the passage of",
+          "id": "02479111-v",
+          "syn": ["shoot down", "defeat", "vote down", "vote out"],
+          "x": ["kill a motion", "he shot down the student's proposal"]
+        },
+        {
+          "ant": [],
+          "d": "end or extinguish by forceful means",
+          "id": "00355692-v",
+          "syn": ["stamp out"],
+          "x": ["Stamp out poverty!"]
+        },
+        {
+          "ant": [],
+          "d": "be the source of great pain for",
+          "id": "02203333-v",
+          "syn": [],
+          "x": ["These new shoes are killing me!"]
+        },
+        {
+          "ant": [],
+          "d": "overwhelm with hilarity, pleasure, or admiration",
+          "id": "01813584-v",
+          "syn": [],
+          "x": ["The comedian was so funny, he was killing me!"]
+        },
+        {
+          "ant": [],
+          "d": "hit with so much force as to make a return impossible, in racket games",
+          "id": "01410030-v",
+          "syn": [],
+          "x": ["She killed the ball", "He killed the ball"]
+        },
+        {
+          "ant": [],
+          "d": "drink down entirely",
+          "id": "01204994-v",
+          "syn": ["toss off", "pop", "bolt down", "belt down", "pour down"],
+          "x": ["He downed three martinis before dinner", "She killed a bottle of brandy that night"]
+        },
+        {
+          "ant": [],
+          "d": "destroy a vitally essential quality of or in",
+          "id": "00355831-v",
+          "syn": [],
+          "x": ["Eating artichokes kills the taste of all other foods"]
+        }
+      ]
+    }
+  ],
+  "piddle": [
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "waste time; spend one's time idly or inefficiently",
+          "id": "02713983-v",
+          "syn": ["wanton", "wanton away", "piddle away", "trifle"],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "eliminate urine",
+          "id": "00071765-v",
+          "syn": ["make", "urinate", "puddle", "micturate", "pee-pee"],
+          "x": ["Again, the cat had made on the expensive rug"]
+        }
+      ]
+    }
+  ],
+  "stool": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "a simple seat without a back or arms",
+          "id": "04334034-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "(forestry) the stump of a tree that has been felled or headed for the production of saplings",
+          "id": "13132459-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "a plumbing fixture for defecation and urination",
+          "id": "04453655-n",
+          "syn": ["toilet", "can", "commode", "crapper", "pot"],
+          "x": []
+        }
+      ]
+    },
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "lure with a stool, as of wild fowl",
+          "id": "00785906-v",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "react to a decoy, of wildfowl",
+          "id": "00720569-v",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "grow shoots in the form of stools or tillers",
+          "id": "00095349-v",
+          "syn": ["tiller"],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "have a bowel movement",
+          "id": "00073791-v",
+          "syn": ["defecate", "shit", "take a shit", "ca-ca", "make"],
+          "x": ["The dog had made in the flower beds"]
+        }
+      ]
+    }
+  ],
+  "water": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "binary compound that occurs at room temperature as a clear colorless odorless tasteless liquid; freezes into ice below 0 degrees centigrade and boils above 100 degrees centigrade; widely used as a solvent",
+          "id": "14869913-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "the part of the earth's surface covered with water (such as a river or lake or ocean)",
+          "id": "09248053-n",
+          "syn": ["body of water"],
+          "x": ["they invaded our territorial waters", "they were sitting by the water's edge"]
+        },
+        {
+          "ant": [],
+          "d": "once thought to be one of four elements composing the universe (Empedocles), associated with the humour phlegm",
+          "id": "14871527-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "a facility that provides a source of water",
+          "id": "04569944-n",
+          "syn": ["water system", "water supply"],
+          "x": ["the town debated the purification of the water supply", "first you have to cut off the water"]
+        },
+        {
+          "ant": [],
+          "d": "a liquid necessary for the life of most animals and plants",
+          "id": "07951744-n",
+          "syn": [],
+          "x": ["he asked for a drink of water"]
+        }
+      ]
+    },
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "supply with water, as with channels or ditches or streams",
+          "id": "00228662-v",
+          "syn": ["irrigate"],
+          "x": ["Water the fields"]
+        },
+        {
+          "ant": [],
+          "d": "provide with water",
+          "id": "02362872-v",
+          "syn": [],
+          "x": ["We watered the buffalo"]
+        },
+        {
+          "ant": [],
+          "d": "secrete or form water, as tears or saliva",
+          "id": "00069341-v",
+          "syn": [],
+          "x": ["My mouth watered at the prospect of a good dinner", "His eyes watered"]
+        },
+        {
+          "ant": [],
+          "d": "fill with tears",
+          "id": "00453053-v",
+          "syn": [],
+          "x": ["His eyes were watering"]
+        }
+      ]
+    }
+  ]
+}
