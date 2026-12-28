@@ -1,6 +1,10 @@
 -- PROPOSED DATA (NOT APPROVED, NOT A MIGRATION): pinned DG-SAFE v3.1.1 review manifest for english.review_manifest.
 -- Generated from DG-SAFE_v3.1.1_review_manifest.csv (sha256 0efe8a0c1b1620dde12224527104140f3ab0b5a72b2ebd6a69484a9efc377d81); OEWN 31eff7383c1e4e23e795047ee6ffa5299cc21155.
-SELECT english.review_version_load('DG-SAFE-v3.1.1', '0efe8a0c1b1620dde12224527104140f3ab0b5a72b2ebd6a69484a9efc377d81', '31eff7383c1e4e23e795047ee6ffa5299cc21155', ARRAY[
+SELECT english.review_version_load(
+  'DG-SAFE-v3.1.1',
+  '0efe8a0c1b1620dde12224527104140f3ab0b5a72b2ebd6a69484a9efc377d81', -- pragma: allowlist secret (SHA-256 of the manifest CSV, not a secret)
+  '31eff7383c1e4e23e795047ee6ffa5299cc21155', -- pragma: allowlist secret (pinned WordNet commit, not a secret)
+  ARRAY[
   ROW('acyclovir', '02681382-n', 'REVIEW_LATER')::english.review_manifest_row,
   ROW('adulterousness', '92419839-n', 'KEEP_HIDDEN')::english.review_manifest_row,
   ROW('affair', '13954922-n', 'KEEP_HIDDEN')::english.review_manifest_row,
