@@ -10,6 +10,7 @@ import {
   listTeacherEnquiries,
   rememberConnect,
   sendEnquiry,
+  rememberedConnectAfterSession,
   takeRememberedConnect,
   withdrawEnquiry,
 } from '@/server/teacherEnquiries';
@@ -294,5 +295,56 @@ describe('answering, expiry and what each side sees (E-4, D4, D6)', () => {
       sql`INSERT INTO teacher_enquiries (parent_id, teacher_id, child_id, stated_grade, subjects, expires_at)
           VALUES (${parentId}, ${teacherId}, ${other.childId}, 5, ${['maths']}, now())`,
     ).rejects.toThrow(/not the parent's own/);
+  });
+});
+
+describe('D11 at sign-in: checked alongside the session, consumed only after it (PR #153 review)', () => {
+  it('returns the remembered teacher and consumes it once the session exists', async () => {
+    const p = await createAdult(sql, 'parent');
+    await rememberConnect(sql, p, 't-abcdefghij', T0);
+    expect(await rememberedConnectAfterSession(sql, p, Promise.resolve(), after(1))).toBe('t-abcdefghij');
+    expect(await takeRememberedConnect(sql, p, after(1))).toBeNull(); // consumed
+  });
+
+  it('keeps the remembered teacher when creating the session fails', async () => {
+    const p = await createAdult(sql, 'parent');
+    await rememberConnect(sql, p, 't-abcdefghij', T0);
+    await expect(
+      rememberedConnectAfterSession(sql, p, Promise.reject(new Error('session insert failed')), after(1)),
+    ).rejects.toThrow('session insert failed');
+    // Still there for the next, successful sign-in.
+    expect(await rememberedConnectAfterSession(sql, p, Promise.resolve(), after(2))).toBe('t-abcdefghij');
+  });
+
+  it('waits for the session before consuming (the row is untouched while it is pending)', async () => {
+    const p = await createAdult(sql, 'parent');
+    await rememberConnect(sql, p, 't-abcdefghij', T0);
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const result = rememberedConnectAfterSession(sql, p, started, after(1));
+    await new Promise((r) => setTimeout(r, 50));
+    const [row] = await sql<
+      Array<{ n: number }>
+    >`SELECT count(*)::int AS n FROM pending_connects WHERE account_id = ${p}`;
+    expect(row?.n).toBe(1);
+    finish();
+    expect(await result).toBe('t-abcdefghij');
+  });
+
+  it('an expired choice is forgotten (deleted) and not used, exactly as takeRememberedConnect', async () => {
+    const p = await createAdult(sql, 'parent');
+    await rememberConnect(sql, p, 't-abcdefghij', T0);
+    expect(await rememberedConnectAfterSession(sql, p, Promise.resolve(), after(8))).toBeNull();
+    const [row] = await sql<
+      Array<{ n: number }>
+    >`SELECT count(*)::int AS n FROM pending_connects WHERE account_id = ${p}`;
+    expect(row?.n).toBe(0);
+  });
+
+  it('no remembered teacher: nothing is deleted and null is returned', async () => {
+    const p = await createAdult(sql, 'parent');
+    expect(await rememberedConnectAfterSession(sql, p, Promise.resolve(), after(1))).toBeNull();
   });
 });

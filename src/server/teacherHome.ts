@@ -196,28 +196,42 @@ async function realHome(viewer: Persona, now: Date): Promise<TeacherHome | null>
   const sql = db();
   const profile = await getTeacherProfile(sql, viewer.id);
   if (!profile || profile.approvalStatus !== 'approved') return null;
-  const [photo, times, listing, enquiries, requests, rateSettings, rateWaiting, recent, pkg, verification] =
-    await Promise.all([
-      ownPhotoState(sql, viewer.id),
-      getUsualTimes(sql, viewer.id),
-      getOwnListing(sql, viewer.id, now),
-      listTeacherEnquiries(sql, viewer.id, now),
-      listLinkRequests(sql, viewer.id, now),
-      getTeacherRateSettings(sql, viewer.id),
-      teacherWaitingCount(sql, viewer.id, now),
-      // CR-07 H-2b: the three newest shared resources (board HW1 "Recently shared").
-      sql<Array<{ title: string; names: string | null; subject: string }>>`
+  const tz = profile.timeZone;
+  // Performance (27 Dec 2026): the diagrams summary and the lesson list start together with the
+  // other independent queries instead of after them; only the student list waits for the lessons.
+  const [
+    photo,
+    times,
+    listing,
+    enquiries,
+    requests,
+    rateSettings,
+    rateWaiting,
+    recent,
+    pkg,
+    verification,
+    diagramsRow,
+    booked,
+  ] = await Promise.all([
+    ownPhotoState(sql, viewer.id),
+    getUsualTimes(sql, viewer.id),
+    getOwnListing(sql, viewer.id, now),
+    listTeacherEnquiries(sql, viewer.id, now),
+    listLinkRequests(sql, viewer.id, now),
+    getTeacherRateSettings(sql, viewer.id),
+    teacherWaitingCount(sql, viewer.id, now),
+    // CR-07 H-2b: the three newest shared resources (board HW1 "Recently shared").
+    sql<Array<{ title: string; names: string | null; subject: string }>>`
       SELECT r.title, r.subject,
         (SELECT string_agg(a.display_name, ', ' ORDER BY a.display_name) FROM resource_shares s
            JOIN accounts a ON a.id = s.student_id WHERE s.resource_id = r.id AND s.unshared_at IS NULL) AS names
       FROM teacher_resources r WHERE r.teacher_id = ${viewer.id} AND r.archived_at IS NULL
       ORDER BY r.created_at DESC LIMIT 3`,
-      packageNeedsDetails(sql, viewer.id),
-      getOwnVerification(sql, viewer.id, now),
-    ]);
-  const diagramsRow = await teacherDiagramsSummaryRow(sql, viewer.id);
-  const tz = profile.timeZone;
-  const booked = await teacherHomeLessons(viewer.id, tz, now);
+    packageNeedsDetails(sql, viewer.id),
+    getOwnVerification(sql, viewer.id, now),
+    teacherDiagramsSummaryRow(sql, viewer.id),
+    teacherHomeLessons(viewer.id, tz, now),
+  ]);
   const students = await realStudents(sql, viewer.id, booked.lessons);
   const days = nextSevenDays(tz, now);
   const counts = new Map<number, { open: number; taken: number }>();

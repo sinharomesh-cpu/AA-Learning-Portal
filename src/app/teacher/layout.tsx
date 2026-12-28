@@ -16,11 +16,16 @@ export default async function TeacherLayout({ children }: { children: ReactNode 
   const pending = viewer.status === 'pending_approval';
   // A rejected teacher sees only the status message (OC-72): no menu at all.
   const rejected = pending && (await teacherApprovalStatus(viewer.id)) === 'rejected';
+  // Performance (27 Dec 2026): the independent steps run together, not one after another.
   // CR-16 §7.2: the shared sweep and clean-up (not for a not-approved teacher, Q-2).
-  if (!rejected) await triggerSignedInMaintenance();
   // RD-1: the Concept diagrams item appears only where the feature's schema is installed (not in the
   // sample preview, not before the SQL is approved and applied). Placed after Homework.
-  const diagrams = !pending && !isDemoMode() && (await conceptDiagramsOffered(db()));
+  // CR-16: no bell for a not-approved teacher (Q-2); status and profile only while waiting (D-5).
+  const [, diagrams, notifications] = await Promise.all([
+    rejected ? undefined : triggerSignedInMaintenance(),
+    !pending && !isDemoMode() && conceptDiagramsOffered(db()),
+    rejected ? null : shellNotifications(),
+  ]);
   const menu = diagrams
     ? TEACHER_MENU.flatMap((m) => (m.href === '/teacher/homework' ? [m, TEACHER_DIAGRAMS_ITEM] : [m]))
     : TEACHER_MENU;
@@ -32,8 +37,7 @@ export default async function TeacherLayout({ children }: { children: ReactNode 
       menuNote={pending && !rejected ? 'Other pages open once your profile is approved.' : undefined}
       displayName={viewer.displayName}
       initial={viewer.initial}
-      // CR-16: no bell for a not-approved teacher (Q-2); status and profile only while waiting (D-5).
-      notifications={rejected ? null : await shellNotifications()}
+      notifications={notifications}
     >
       {children}
     </AdultShell>
