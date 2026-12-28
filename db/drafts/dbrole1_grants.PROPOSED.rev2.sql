@@ -1,0 +1,70 @@
+-- PROPOSED DB-ROLE-1 rev 2 grants for aa_runtime (NOT APPROVED, NOT A MIGRATION). DB-ROLE-1 plus G-1, found by the
+-- full runtime run (28 Dec 2026): book_children is locked by an invoker-rights database function.
+-- Applied only to throwaway local / CI databases by the runtime-role harness.
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM aa_runtime;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM aa_runtime;
+GRANT USAGE ON SCHEMA public TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.accounts TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.admin_permissions TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.ai_sessions TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.answers TO aa_runtime;
+GRANT SELECT, INSERT ON public.assignment_events TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.assignment_targets TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.assignments TO aa_runtime;
+GRANT SELECT, INSERT ON public.audit_events TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.book_chapter_files TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.book_chapters TO aa_runtime;
+GRANT SELECT, INSERT, DELETE ON public.book_children TO aa_runtime;
+GRANT UPDATE (book_id) ON public.book_children TO aa_runtime;  -- G-1: row locks only (concept_diagram_author_lock: FOR SHARE OF book_children); never updated
+GRANT SELECT, INSERT, UPDATE ON public.book_revisions TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.books TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.chapter_concept_diagrams TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.concept_diagram_publications TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.concept_diagram_series TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.concept_diagram_takedowns TO aa_runtime;
+GRANT SELECT, INSERT, DELETE ON public.concept_links TO aa_runtime;
+GRANT SELECT, INSERT, DELETE ON public.concept_nodes TO aa_runtime;
+GRANT SELECT, INSERT ON public.consents TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.email_outbox TO aa_runtime;
+GRANT SELECT, INSERT ON public.guardian_links TO aa_runtime;
+GRANT UPDATE (status) ON public.guardian_links TO aa_runtime;  -- row locks only; the application never updates this table
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.learning_packages TO aa_runtime;
+GRANT SELECT, INSERT ON public.lesson_chapters TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.lesson_meeting_links TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.lessons TO aa_runtime;
+GRANT SELECT, INSERT ON public.lessons_kept TO aa_runtime;
+GRANT UPDATE (lesson_id) ON public.lessons_kept TO aa_runtime;  -- row locks only; the application never updates this table
+GRANT SELECT, INSERT, DELETE ON public.listing_prices TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.material_requests TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.meeting_link_permissions TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.mfa_factors TO aa_runtime;
+GRANT SELECT, UPDATE ON public.notification_throttles TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.notifications TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.one_time_tokens TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.pending_connects TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.platform_settings TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.pricing_migration_log TO aa_runtime;
+GRANT USAGE ON SEQUENCE public.pricing_migration_log_id_seq TO aa_runtime;
+GRANT SELECT, INSERT ON public.questions TO aa_runtime;
+GRANT SELECT, INSERT, DELETE ON public.rate_events TO aa_runtime;
+GRANT USAGE ON SEQUENCE public.rate_events_id_seq TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.rate_negotiations TO aa_runtime;
+GRANT SELECT, INSERT ON public.rate_offers TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.recovery_codes TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.resource_shares TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.sessions TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.sign_in_throttle TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.stored_files TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.student_profiles TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.teacher_enquiries TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.teacher_listings TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.teacher_photos TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.teacher_profiles TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.teacher_resources TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.teacher_student_links TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.teacher_usual_times TO aa_runtime;
+GRANT SELECT, INSERT ON public.teacher_verification_decisions TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.teacher_verification_requests TO aa_runtime;
+GRANT SELECT, INSERT, DELETE, UPDATE ON public.upload_parts TO aa_runtime;
+GRANT SELECT, INSERT, DELETE ON public.worksheet_questions TO aa_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.worksheets TO aa_runtime;
