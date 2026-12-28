@@ -11,9 +11,10 @@ import { getViewer } from '@/server/session';
 export default async function StudentLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
   if (viewer?.role !== 'student') return <>{children}</>;
-  await triggerSignedInMaintenance();
+  // Performance (27 Dec 2026): both steps run together.
+  const [, notifications] = await Promise.all([triggerSignedInMaintenance(), shellNotifications()]);
   return (
-    <StudentShell displayName={viewer.displayName} initial={viewer.initial} notifications={await shellNotifications()}>
+    <StudentShell displayName={viewer.displayName} initial={viewer.initial} notifications={notifications}>
       {children}
     </StudentShell>
   );

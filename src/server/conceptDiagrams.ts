@@ -87,16 +87,27 @@ export async function conceptDiagramsSchemaReady(sql: Db): Promise<boolean> {
  * page of the teacher shell. It grants nothing: every page and action runs its own checks.
  */
 let offered: { at: number; value: boolean } | null = null;
+// Performance (27 Dec 2026): callers that miss the remembered answer at the same moment (the shell
+// and the page in one request) share one check instead of each running the catalog queries.
+let checking: Promise<boolean> | null = null;
 export async function conceptDiagramsOffered(sql: Db, now = Date.now()): Promise<boolean> {
   if (offered && now - offered.at < 30_000) return offered.value;
-  let value = false;
+  if (checking) return checking;
+  checking = (async () => {
+    let value = false;
+    try {
+      value = await conceptDiagramSchemaMatches(sql);
+    } catch {
+      value = false; // fail closed: no link if the check itself fails
+    }
+    offered = { at: now, value };
+    return value;
+  })();
   try {
-    value = await conceptDiagramSchemaMatches(sql);
-  } catch {
-    value = false; // fail closed: no link if the check itself fails
+    return await checking;
+  } finally {
+    checking = null;
   }
-  offered = { at: now, value };
-  return value;
 }
 
 /** The D1 limits, read from the database configuration function; null when not configured. */

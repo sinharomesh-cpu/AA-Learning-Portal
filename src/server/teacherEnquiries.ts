@@ -69,6 +69,31 @@ export async function rememberConnect(sql: Db, accountId: string, publicId: stri
             ON CONFLICT (account_id) DO UPDATE SET public_id = EXCLUDED.public_id, created_at = EXCLUDED.created_at`;
 }
 
+/**
+ * D11 at sign-in, without slowing it down and without losing the choice (PR #153 review, 28 Dec
+ * 2026): whether a teacher is remembered is READ while the session is being created (`started`),
+ * and the choice is CONSUMED only after the session exists. If creating the session fails, the
+ * remembered teacher is kept for the next sign-in. Costs an extra round trip only when a row exists.
+ * The answer and the end state are those of `takeRememberedConnect` after the session.
+ */
+export async function rememberedConnectAfterSession(
+  sql: Db,
+  accountId: string,
+  started: Promise<unknown>,
+  now: Date = new Date(),
+): Promise<string | null> {
+  if (!UUID.test(accountId)) {
+    await started;
+    return null;
+  }
+  const [, rows] = await Promise.all([
+    started,
+    sql<Array<{ exists: boolean }>>`SELECT true AS exists FROM pending_connects WHERE account_id = ${accountId}`,
+  ]);
+  if (rows.length === 0) return null;
+  return takeRememberedConnect(sql, accountId, now);
+}
+
 /** The remembered teacher, if still within 7 days; it is forgotten either way. */
 export async function takeRememberedConnect(
   sql: Db,

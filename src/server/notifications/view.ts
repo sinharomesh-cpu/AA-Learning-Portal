@@ -113,31 +113,34 @@ export async function shellNotifications(): Promise<ShellNotifications | null> {
     return null;
   }
   if (!v || v.standing === 'none') return null;
-  // CR-17 PR 5 (W-7): a student's or parent's visit creates "New homework" notifications for
-  // work that has become visible since; the bell below already counts them.
-  try {
-    await noteVisibleHomework(db(), v);
-  } catch (error) {
-    console.error('Homework notifications could not be checked.', (error as Error).message);
-  }
-  // CR-17 PR 7 (D3A-10): a page render shows a due lesson reminder at once (reopened before the start).
-  try {
-    await noteLessonReminders(db(), v);
-  } catch (error) {
-    console.error('Lesson reminders could not be checked.', (error as Error).message);
-  }
+  // Performance (27 Dec 2026): the independent steps run together instead of one after another.
+  // - The menu badges do not depend on notifications, so they start at once.
+  // - CR-17 PR 5 (W-7): a student's or parent's visit creates "New homework" notifications for work
+  //   that has become visible since, and CR-17 PR 7 (D3A-10) shows a due lesson reminder at once.
+  //   These two are independent of each other and run together.
+  // - The unread count still waits for both, so the bell counts what they just created.
+  // Each step still fails on its own (§7.4).
+  const sql = db();
+  const viewer = v;
+  const badgesTask = menuBadges(sql, viewer).catch((error: Error) => {
+    console.error('CR-16 menu badges could not load.', error.message);
+    return {} as MenuBadges;
+  });
+  await Promise.all([
+    noteVisibleHomework(sql, viewer).catch((error: Error) =>
+      console.error('Homework notifications could not be checked.', error.message),
+    ),
+    noteLessonReminders(sql, viewer).catch((error: Error) =>
+      console.error('Lesson reminders could not be checked.', error.message),
+    ),
+  ]);
   let unread: number | null = null;
-  let badges: MenuBadges = {};
   try {
-    unread = await unreadCount(db(), v.id);
+    unread = await unreadCount(sql, viewer.id);
   } catch (error) {
     console.error('CR-16 unread count could not load.', (error as Error).message);
   }
-  try {
-    badges = await menuBadges(db(), v);
-  } catch (error) {
-    console.error('CR-16 menu badges could not load.', (error as Error).message);
-  }
+  const badges = await badgesTask;
   // A teacher awaiting approval can open only their status and profile pages (OC-38, D-5), so
   // they get the panel without "See all".
   return {
