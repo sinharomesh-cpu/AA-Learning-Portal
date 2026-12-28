@@ -12,10 +12,14 @@ import { getViewer } from '@/server/session';
 export default async function ParentLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
   if (viewer?.role !== 'parent') return <>{children}</>;
-  await triggerSignedInMaintenance();
+  // Performance (27 Dec 2026): the three independent steps run together, not one after another.
   // RD-1: the Concept diagrams item appears exactly when the Teacher's does: only where the
   // feature's schema is installed and matches, never in the sample preview. After Content repository.
-  const diagrams = !isDemoMode() && (await conceptDiagramsOffered(db()));
+  const [, diagrams, notifications] = await Promise.all([
+    triggerSignedInMaintenance(),
+    !isDemoMode() && conceptDiagramsOffered(db()),
+    shellNotifications(),
+  ]);
   const menu = diagrams
     ? PARENT_MENU.flatMap((m) => (m.href === '/parent/content' ? [m, PARENT_DIAGRAMS_ITEM] : [m]))
     : PARENT_MENU;
@@ -25,7 +29,7 @@ export default async function ParentLayout({ children }: { children: ReactNode }
       menu={menu}
       displayName={viewer.displayName}
       initial={viewer.initial}
-      notifications={await shellNotifications()}
+      notifications={notifications}
     >
       {children}
     </AdultShell>

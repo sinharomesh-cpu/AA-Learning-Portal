@@ -1,5 +1,6 @@
 import 'server-only';
 import { cookies } from 'next/headers';
+import { after } from 'next/server';
 import { cache } from 'react';
 import { findPersona, type Persona } from '@/fixtures/personas';
 import type { SubjectId } from '@/fixtures/subjects';
@@ -23,7 +24,8 @@ export const getRealSession = cache(async (): Promise<{ token: string; session: 
   if (isDemoMode() || !realAuthEnabled()) return null;
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const session = await loadSession(db(), token);
+  // The idle-expiry touch runs alongside the page and finishes after the response (performance).
+  const session = await loadSession(db(), token, new Date(), { keepAlive: (pending) => after(() => pending) });
   return session ? { token, session } : null;
 });
 
@@ -42,17 +44,32 @@ export const getViewer = cache(async (): Promise<Persona | null> => {
     status: session.status,
     mfaPending: (session.role === 'superadmin' || session.role === 'admin') && !session.mfaVerifiedAt,
   };
-  if (session.role === 'admin') viewer.permissions = await adminPermissions(db(), session.accountId);
+  // Role data comes from the session query itself (one round trip); the separate queries remain
+  // as a fallback and give the same answers.
+  const roleData = session.roleData;
+  if (session.role === 'admin') {
+    viewer.permissions =
+      (roleData?.adminPermissions as Persona['permissions']) ?? (await adminPermissions(db(), session.accountId));
+  }
   if (session.role === 'parent') {
-    const rows = await db()<Array<{ student_id: string }>>`
-      SELECT student_id FROM guardian_links WHERE parent_id = ${session.accountId} AND status = 'active'`;
-    viewer.childIds = rows.map((r) => r.student_id);
+    if (roleData?.childIds) {
+      viewer.childIds = roleData.childIds;
+    } else {
+      const rows = await db()<Array<{ student_id: string }>>`
+        SELECT student_id FROM guardian_links WHERE parent_id = ${session.accountId} AND status = 'active'`;
+      viewer.childIds = rows.map((r) => r.student_id);
+    }
   }
   if (session.role === 'student') {
-    const [profile] = await db()<Array<{ grade: number; subjects: SubjectId[] }>>`
-      SELECT grade, subjects FROM student_profiles WHERE account_id = ${session.accountId}`;
-    viewer.grade = profile?.grade;
-    viewer.subjects = profile?.subjects ?? [];
+    if (roleData && 'grade' in roleData) {
+      viewer.grade = roleData.grade ?? undefined;
+      viewer.subjects = (roleData.subjects ?? []) as SubjectId[];
+    } else {
+      const [profile] = await db()<Array<{ grade: number; subjects: SubjectId[] }>>`
+        SELECT grade, subjects FROM student_profiles WHERE account_id = ${session.accountId}`;
+      viewer.grade = profile?.grade;
+      viewer.subjects = profile?.subjects ?? [];
+    }
   }
   return viewer;
 });

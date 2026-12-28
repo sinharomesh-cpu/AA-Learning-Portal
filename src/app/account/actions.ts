@@ -18,7 +18,7 @@ import { createSession, loadSession, revokeAllSessions, revokeSession, SESSION_C
 import { signInChild } from '@/server/children';
 import { db } from '@/server/db/client';
 import { realAuthEnabled } from '@/server/realAuth';
-import { takeRememberedConnect } from '@/server/teacherEnquiries';
+import { rememberedConnectAfterSession } from '@/server/teacherEnquiries';
 import { clientIp, siteBaseUrl } from '@/server/requestInfo';
 
 /**
@@ -86,11 +86,20 @@ export async function signInWithPasswordAction(_prev: FormState, fd: FormData): 
         return { error: "That email and password don't match an account. Check them and try again.", values };
     }
   }
-  await startSession(result.account);
   const role = result.account.role;
   // D11: back to the teacher the visitor chose. Only a listing address on AA Pro is accepted.
   const connect = str(fd, 'connect');
   const rate = str(fd, 'rate');
+  // Performance (27 Dec 2026, review fix 28 Dec): a parent's remembered teacher is looked up while
+  // the session is created, and consumed only after the session exists, so a failed sign-in never
+  // loses it. It is used only when the sign-in carries no teacher address of its own, as before.
+  const started = startSession(result.account);
+  let remembered: string | null = null;
+  if (role === 'parent' && !/^t-[a-z0-9]{10}$/.test(connect)) {
+    remembered = await rememberedConnectAfterSession(db(), result.account.id, started);
+  } else {
+    await started;
+  }
   if (/^t-[a-z0-9]{10}$/.test(connect) && /^[0-2]$/.test(rate)) redirect(`/teachers/${connect}/propose?price=${rate}`);
   // CR-15: back to the same package ("p") or hourly time ("h<weekday>-<start>-<end>").
   if (/^t-[a-z0-9]{10}$/.test(connect) && rate === 'p') redirect(`/teachers/${connect}/propose?kind=package`);
@@ -98,10 +107,7 @@ export async function signInWithPasswordAction(_prev: FormState, fd: FormData): 
   if (/^t-[a-z0-9]{10}$/.test(connect) && h)
     redirect(`/teachers/${connect}/propose?kind=hourly&slot=${h[1]}:${h[2]}:${h[3]}`);
   if (/^t-[a-z0-9]{10}$/.test(connect)) redirect(`/teachers/${connect}/connect`);
-  if (role === 'parent') {
-    const remembered = await takeRememberedConnect(db(), result.account.id);
-    if (remembered) redirect(`/teachers/${remembered}/connect`);
-  }
+  if (role === 'parent' && remembered) redirect(`/teachers/${remembered}/connect`);
   redirect(isRole(role) ? ROLE_HOME[role] : '/');
 }
 
