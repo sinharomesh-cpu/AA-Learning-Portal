@@ -42,6 +42,8 @@ const LABELS: Record<string, string> = {
   TEACHER_REQUEST_WITHDRAWN: 'Parent withdrew a teacher request',
   TEACHER_ADDED_BY_PARENT: 'Parent added a new teacher',
   TEACHER_REQUEST_REOPENED: 'Withdrawn teacher request opened again',
+  RECOVERY_CODES_INVALIDATED: 'Old recovery codes ended at the security change-over',
+  RECOVERY_CODES_RESTORED: 'Old recovery codes restored (change-over undone)',
   LINK_REQUEST_SENT: 'Request sent to a teacher for a child',
   LINK_REQUEST_ACCEPTED: 'Teacher accepted a request for a child',
   LINK_REQUEST_DECLINED: 'Teacher declined a request for a child',
