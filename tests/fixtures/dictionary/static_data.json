@@ -1,0 +1,186 @@
+{
+  "London": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "the capital city of the United Kingdom",
+          "id": "90000070-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "bank": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "sloping land beside a river",
+          "id": "90000030-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "child": [
+    {
+      "f": ["children"],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "a young person",
+          "id": "90000020-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "glad": [
+    {
+      "f": [],
+      "p": "adjective",
+      "s": [
+        {
+          "ant": [],
+          "d": "showing pleasure",
+          "id": "90000005-a",
+          "syn": ["happy"],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "happy": [
+    {
+      "f": [],
+      "p": "adjective",
+      "s": [
+        {
+          "ant": ["sad"],
+          "d": "enjoying or showing joy",
+          "id": "90000001-a",
+          "syn": ["glad"],
+          "x": ["a happy smile"]
+        },
+        {
+          "ant": [],
+          "d": "marked by good fortune",
+          "id": "90000002-a",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "eagerly disposed to act",
+          "id": "90000003-a",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "well expressed and to the point",
+          "id": "90000004-s",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "hop": [
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "jump on one foot",
+          "id": "90000060-v",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "ice cream": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "a frozen sweet food",
+          "id": "90000040-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "run": [
+    {
+      "f": ["ran"],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "move fast on foot",
+          "id": "90000010-v",
+          "syn": [],
+          "x": ["run to the shop"]
+        }
+      ]
+    },
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "a race on foot",
+          "id": "90000011-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "sad": [
+    {
+      "f": [],
+      "p": "adjective",
+      "s": [
+        {
+          "ant": [],
+          "d": "feeling sorrow",
+          "id": "90000006-a",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "try": [
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "make an attempt",
+          "id": "90000050-v",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ]
+}

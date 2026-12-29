@@ -33,7 +33,17 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   reactStrictMode: true,
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // E-1 Dictionary (PO-05): no cache holds a look-up, and the page can only talk to AA Pro itself.
+      {
+        source: '/student/english/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'no-store' },
+          { key: 'Content-Security-Policy', value: "connect-src 'self'" },
+        ],
+      },
+    ];
   },
 };
 

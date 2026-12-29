@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { signOut } from '@/app/sign-in/actions';
+import { clearRecents } from '@/lib/dictionaryRecents';
 import { cx } from '@/lib/cx';
 
 interface AccountMenuProps {
@@ -58,7 +59,8 @@ export function AccountMenu({ displayName, initial, roleLabel, child = false }: 
       >
         <p className={cx('font-bold', child ? 'text-lg' : 'text-base')}>{displayName}</p>
         <p className="mb-3 text-sm text-on-surface-variant">{roleLabel}</p>
-        <form action={signOut}>
+        {/* Sign-out also clears the tab-only Dictionary recents (DG-1, SAFE-T11). */}
+        <form action={signOut} onSubmit={clearRecents}>
           <button
             type="submit"
             className={cx(

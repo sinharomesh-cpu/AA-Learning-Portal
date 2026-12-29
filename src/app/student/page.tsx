@@ -20,6 +20,7 @@ import { AI_RULE_TEXT, describeAllowance } from '@/lib/aiAllowance';
 import { clockNow } from '@/lib/clock';
 import { getAiAllowance } from '@/server/aiSessions';
 import { db } from '@/server/db/client';
+import { dictionaryEnabled } from '@/server/dictionary/lookup';
 import { studentTodayLessons } from '@/server/lessonViews';
 import type { Persona } from '@/fixtures/personas';
 import type { StudentDashboard } from '@/fixtures/student';
@@ -225,6 +226,19 @@ export default async function StudentHomePage() {
               </EmptyState>
             )}
           </Card>
+
+          {dictionaryEnabled() ? (
+            // IA-1 option A: the English card, after the existing cards. Shown only when the Dictionary is on,
+            // so there is never a button to something unavailable (DG-G8).
+            <Card aria-labelledby="english" className="order-6 flex flex-col gap-1.5 lg:order-none">
+              <h2 id="english" className="text-headline-sm">
+                English
+              </h2>
+              <Link href="/student/english/dictionary" className="font-bold">
+                Look up a word
+              </Link>
+            </Card>
+          ) : null}
 
           <Card aria-labelledby="this-week" className="order-5 flex flex-col gap-1.5 lg:order-none">
             <h2 id="this-week" className="text-headline-sm">
