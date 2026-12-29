@@ -1,5 +1,8 @@
--- PROPOSED, REVISION 4 (NOT APPROVED, NOT A MIGRATION): English Dictionary E-2, reviewed core entries
--- and block list. For BA/PO SQL review (28 Dec 2026). Supersedes Revision 3 (d41315c0...), which stays on
+-- PROPOSED, REVISION 5 (NOT APPROVED, NOT A MIGRATION): English Dictionary E-2, reviewed core entries
+-- and block list. For BA/PO SQL review (29 Dec 2026). Supersedes Revision 4 (e44b4c393009c090), which stays on
+-- record. Revision 5 changes ONLY the actor input (F-1, BA review 29 Dec 2026 §5): every function that acts
+-- for a Super Admin takes the raw session token (text) instead of its SHA-256 (bytea) and hashes it here.
+-- Everything else is Revision 4 unchanged.
 -- record. Never run on TEST, shared or production databases: executed only on throwaway local
 -- PostgreSQL 16, 17 and 18 databases, and in CI throwaway databases, by the proposal's test suite.
 -- Migration number: NOT assigned (after the RD-1D Stage 1 number is settled).
@@ -141,17 +144,20 @@ CREATE VIEW english.entries_for_children AS
 
 -- ------------------------------------------------------------------ trusted actor and writer marker
 -- The actor, from the session (E-1, E-10). Locks the session and account rows FOR SHARE until commit.
-CREATE FUNCTION english.content_actor(p_session bytea) RETURNS uuid LANGUAGE plpgsql
+-- [R5 F-1] The argument is the RAW session token (the cookie value), hashed here exactly as hashToken()
+-- does (SHA-256 of its UTF-8 bytes). The stored hash alone, which a reader of public.sessions could see,
+-- never identifies an actor: a hash passed as text is hashed again and matches nothing.
+CREATE FUNCTION english.content_actor(p_token text) RETURNS uuid LANGUAGE plpgsql
   SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
   actor uuid;
 BEGIN
-  IF p_session IS NULL OR octet_length(p_session) <> 32 THEN
+  IF p_token IS NULL OR length(p_token) NOT BETWEEN 32 AND 200 THEN
     RAISE EXCEPTION 'only the Super Admin can change English dictionary content' USING ERRCODE = 'insufficient_privilege';
   END IF;
   SELECT a.id INTO actor
   FROM public.sessions s JOIN public.accounts a ON a.id = s.account_id
-  WHERE s.id_hash = p_session
+  WHERE s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8'))
     AND s.revoked_at IS NULL
     AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
     AND s.credential_version = a.credential_version
@@ -312,11 +318,11 @@ $$;
 
 -- ------------------------------------------------------------------ the only write paths
 CREATE FUNCTION english.entry_create_draft(
-  p_session bytea, p_lemma text, p_part_of_speech text, p_wordnet_synset text, p_level text,
+  p_token text, p_lemma text, p_part_of_speech text, p_wordnet_synset text, p_level text,
   p_meaning text, p_example text, p_replaces uuid DEFAULT NULL) RETURNS uuid LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
   old english.core_entries;
   new_id uuid;
 BEGIN
@@ -339,11 +345,11 @@ BEGIN
 END $$;
 
 CREATE FUNCTION english.entry_update_draft(
-  p_session bytea, p_id uuid, p_part_of_speech text, p_wordnet_synset text, p_level text,
+  p_token text, p_id uuid, p_part_of_speech text, p_wordnet_synset text, p_level text,
   p_meaning text, p_example text) RETURNS void LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
 BEGIN
   UPDATE english.core_entries
   SET part_of_speech = p_part_of_speech, wordnet_synset = p_wordnet_synset, level = p_level,
@@ -358,10 +364,10 @@ END $$;
 
 -- Approve a draft. A replacement draft retires the entry it replaces first, in the same transaction, so
 -- there is never a moment with two approved meanings or none.
-CREATE FUNCTION english.entry_approve(p_session bytea, p_id uuid) RETURNS void LANGUAGE plpgsql
+CREATE FUNCTION english.entry_approve(p_token text, p_id uuid) RETURNS void LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
   e english.core_entries;
 BEGIN
   SELECT * INTO e FROM english.core_entries WHERE id = p_id FOR UPDATE;
@@ -384,10 +390,10 @@ BEGIN
 END $$;
 
 -- Retire an approved entry (withdrawn) or a draft (discarded).
-CREATE FUNCTION english.entry_retire(p_session bytea, p_id uuid, p_reason text) RETURNS void LANGUAGE plpgsql
+CREATE FUNCTION english.entry_retire(p_token text, p_id uuid, p_reason text) RETURNS void LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
 BEGIN
   UPDATE english.core_entries SET status = 'retired', retired_by = actor, retire_reason = p_reason
   WHERE id = p_id AND status IN ('draft', 'approved');
@@ -398,11 +404,11 @@ BEGIN
   PERFORM english.content_end_write();
 END $$;
 
-CREATE FUNCTION english.block_add(p_session bytea, p_lemma text, p_synset text, p_reason text) RETURNS uuid
+CREATE FUNCTION english.block_add(p_token text, p_lemma text, p_synset text, p_reason text) RETURNS uuid
   LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
   new_id uuid;
 BEGIN
   INSERT INTO english.blocklist (lemma, synset, reason, added_by) VALUES (p_lemma, p_synset, p_reason, actor)
@@ -415,10 +421,10 @@ BEGIN
   RETURN new_id;
 END $$;
 
-CREATE FUNCTION english.block_lift(p_session bytea, p_id uuid, p_reason text) RETURNS void LANGUAGE plpgsql
+CREATE FUNCTION english.block_lift(p_token text, p_id uuid, p_reason text) RETURNS void LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
 BEGIN
   UPDATE english.blocklist SET lifted_by = actor, lift_reason = p_reason WHERE id = p_id AND lifted_at IS NULL;
   IF NOT FOUND THEN
@@ -430,14 +436,14 @@ END $$;
 
 -- ------------------------------------------------------------------ read paths for the runtime role (3B)
 -- The reviewer screen (EG7): every entry, any status. Super Admin session only; reading is not audited.
-CREATE FUNCTION english.entries_for_review(p_session bytea)
+CREATE FUNCTION english.entries_for_review(p_token text)
   RETURNS SETOF english.core_entries LANGUAGE plpgsql STABLE
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
   ok boolean;
 BEGIN
   SELECT true INTO ok FROM public.sessions s JOIN public.accounts a ON a.id = s.account_id
-  WHERE s.id_hash = p_session AND octet_length(p_session) = 32 AND s.revoked_at IS NULL
+  WHERE length(p_token) BETWEEN 32 AND 200 AND s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8')) AND s.revoked_at IS NULL
     AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
     AND s.credential_version = a.credential_version AND s.mfa_verified_at IS NOT NULL
     AND a.role = 'superadmin' AND a.status = 'active';
@@ -464,11 +470,11 @@ BEGIN
     GRANT USAGE ON SCHEMA english TO aa_runtime;
     GRANT SELECT ON english.entries_for_children, english.levels TO aa_runtime;
     GRANT EXECUTE ON FUNCTION
-      english.is_blocked(text, text), english.active_blocks(), english.entries_for_review(bytea),
-      english.entry_create_draft(bytea, text, text, text, text, text, text, uuid),
-      english.entry_update_draft(bytea, uuid, text, text, text, text, text), english.entry_approve(bytea, uuid),
-      english.entry_retire(bytea, uuid, text), english.block_add(bytea, text, text, text),
-      english.block_lift(bytea, uuid, text)
+      english.is_blocked(text, text), english.active_blocks(), english.entries_for_review(text),
+      english.entry_create_draft(text, text, text, text, text, text, text, uuid),
+      english.entry_update_draft(text, uuid, text, text, text, text, text), english.entry_approve(text, uuid),
+      english.entry_retire(text, uuid, text), english.block_add(text, text, text, text),
+      english.block_lift(text, uuid, text)
     TO aa_runtime;
   END IF;
 END $$;

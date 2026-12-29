@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const root = new URL('../../../', import.meta.url).pathname;
-const FWD = join(root, 'db/drafts/e2_english_content.PROPOSED.rev4.sql');
-const RES = join(root, 'db/drafts/e2_sense_restores.PROPOSED.rev2.sql');
+const FWD = join(root, 'db/drafts/e2_english_content.PROPOSED.rev5.sql');
+const RES = join(root, 'db/drafts/e2_sense_restores.PROPOSED.rev3.sql');
 const fwd = readFileSync(FWD, 'utf8');
 const res = readFileSync(RES, 'utf8');
 
@@ -171,7 +171,7 @@ const cases = [
   [
     'F16 restores: restore function granted to PUBLIC',
     'res',
-    (t) => t + '\nGRANT EXECUTE ON FUNCTION english.sense_restore_add(bytea, text, text, text, text) TO PUBLIC;\n',
+    (t) => t + '\nGRANT EXECUTE ON FUNCTION english.sense_restore_add(text, text, text, text, text) TO PUBLIC;\n',
   ],
   [
     'F17 restores: manifest disposition check removed',
@@ -216,6 +216,26 @@ const cases = [
         t,
         "  IF TG_OP = 'INSERT' AND current_setting('aa.review_load', true) = txid_current()::text THEN",
         "  IF TG_OP = 'UPDATE' OR (TG_OP = 'INSERT' AND current_setting('aa.review_load', true) = txid_current()::text) THEN",
+      ),
+  ],
+  [
+    'F22 [R5 F-1] actor also accepted from the stored hash (hex) instead of the raw token',
+    'fwd',
+    (t) =>
+      replaceOnce(
+        t,
+        "  WHERE s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8'))\n",
+        "  WHERE (s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8')) OR encode(s.id_hash, 'hex') = p_token)\n",
+      ),
+  ],
+  [
+    'F23 [R5 F-1] reviewer list accepts the stored hash (hex)',
+    'fwd',
+    (t) =>
+      replaceOnce(
+        t,
+        "  WHERE length(p_token) BETWEEN 32 AND 200 AND s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8')) AND s.revoked_at IS NULL",
+        "  WHERE (s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8')) OR encode(s.id_hash, 'hex') = p_token) AND s.revoked_at IS NULL",
       ),
   ],
 ];

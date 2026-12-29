@@ -1,6 +1,10 @@
+-- PROPOSED, REVISION 3 (NOT APPROVED, NOT A MIGRATION): DG-SAFE-4 sense restores. Revision 2 (re-recorded
+-- below) with ONLY the F-1 change: actor and reviewer functions take the raw session token (text). Applied after
+-- e2_english_content.PROPOSED.rev5.sql. No migration number. Never run on TEST, shared or production databases.
+--
 -- PROPOSED, REVISION 2 (NOT APPROVED, NOT A MIGRATION): DG-SAFE-4 Option B (PO approved the design
 -- direction 28 Dec 2026 18:25 IST), audited restoration of WordNet senses hidden by the DG-SAFE review.
--- Supersedes revision 1 (77aaa0aa...). Applied after e2_english_content.PROPOSED.rev4.sql. No migration number.
+-- Supersedes revision 1 (77aaa0aa...). Applied after e2_english_content.PROPOSED.rev5.sql. No migration number.
 -- Never run on TEST, shared or production databases; executed only on throwaway local and CI databases.
 --
 -- Revision 2 (BA review 28 Dec 21:46 IST):
@@ -165,11 +169,11 @@ END $$;
 CREATE TRIGGER blocklist_retire_restores AFTER INSERT ON english.blocklist
   FOR EACH ROW EXECUTE FUNCTION english.blocklist_retire_restores();
 
-CREATE FUNCTION english.sense_restore_add(p_session bytea, p_review_version text, p_lemma text, p_synset text, p_reason text)
+CREATE FUNCTION english.sense_restore_add(p_token text, p_review_version text, p_lemma text, p_synset text, p_reason text)
   RETURNS uuid LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
   new_id uuid;
 BEGIN
   INSERT INTO english.sense_restores (review_version, lemma, synset, reason, added_by)
@@ -180,10 +184,10 @@ BEGIN
   RETURN new_id;
 END $$;
 
-CREATE FUNCTION english.sense_restore_retire(p_session bytea, p_id uuid, p_reason text) RETURNS void LANGUAGE plpgsql
+CREATE FUNCTION english.sense_restore_retire(p_token text, p_id uuid, p_reason text) RETURNS void LANGUAGE plpgsql
   SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
-  actor uuid := english.content_actor(p_session);
+  actor uuid := english.content_actor(p_token);
 BEGIN
   UPDATE english.sense_restores SET retired_by = actor, retire_reason = p_reason WHERE id = p_id AND retired_at IS NULL;
   IF NOT FOUND THEN
@@ -201,13 +205,13 @@ CREATE FUNCTION english.active_restores() RETURNS TABLE (lemma text, synset text
   WHERE r.retired_at IS NULL AND NOT english.is_blocked(r.lemma, r.synset) ORDER BY 1, 2
 $$;
 
-CREATE FUNCTION english.sense_restores_for_review(p_session bytea) RETURNS SETOF english.sense_restores
+CREATE FUNCTION english.sense_restores_for_review(p_token text) RETURNS SETOF english.sense_restores
   LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, english, pg_temp AS $$
 DECLARE
   ok boolean;
 BEGIN
   SELECT true INTO ok FROM public.sessions s JOIN public.accounts a ON a.id = s.account_id
-  WHERE s.id_hash = p_session AND octet_length(p_session) = 32 AND s.revoked_at IS NULL
+  WHERE length(p_token) BETWEEN 32 AND 200 AND s.id_hash = pg_catalog.sha256(pg_catalog.convert_to(p_token, 'UTF8')) AND s.revoked_at IS NULL
     AND s.idle_expires_at > now() AND s.absolute_expires_at > now()
     AND s.credential_version = a.credential_version AND s.mfa_verified_at IS NOT NULL
     AND a.role = 'superadmin' AND a.status = 'active';
@@ -220,12 +224,12 @@ END $$;
 REVOKE ALL ON english.review_versions, english.review_manifest, english.sense_restores FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION english.review_frozen(), english.review_version_load(text, text, text, english.review_manifest_row[]),
   english.sense_restores_before_write(), english.blocklist_retire_restores(),
-  english.sense_restore_add(bytea, text, text, text, text), english.sense_restore_retire(bytea, uuid, text),
-  english.active_restores(), english.sense_restores_for_review(bytea) FROM PUBLIC;
+  english.sense_restore_add(text, text, text, text, text), english.sense_restore_retire(text, uuid, text),
+  english.active_restores(), english.sense_restores_for_review(text) FROM PUBLIC;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'aa_runtime') THEN
-    GRANT EXECUTE ON FUNCTION english.sense_restore_add(bytea, text, text, text, text), english.sense_restore_retire(bytea, uuid, text),
-      english.active_restores(), english.sense_restores_for_review(bytea) TO aa_runtime;
+    GRANT EXECUTE ON FUNCTION english.sense_restore_add(text, text, text, text, text), english.sense_restore_retire(text, uuid, text),
+      english.active_restores(), english.sense_restores_for_review(text) TO aa_runtime;
   END IF;
 END $$;

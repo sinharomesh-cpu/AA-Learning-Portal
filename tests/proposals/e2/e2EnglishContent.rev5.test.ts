@@ -19,11 +19,11 @@ import { lookupWord, NOT_FOUND, type Quarantine, type StaticData } from './dicti
 type Sql = postgres.Sql<Record<string, unknown>>;
 const path = (env: string, fallback: string) =>
   process.env[env] ?? new URL(`../../../db/drafts/${fallback}`, import.meta.url).pathname;
-const FORWARD = readFileSync(path('E2_FORWARD_SQL', 'e2_english_content.PROPOSED.rev4.sql'), 'utf8');
-const ROLLBACK = readFileSync(path('E2_ROLLBACK_SQL', 'e2_english_content_rollback.PROPOSED.rev4.sql'), 'utf8');
-const RESTORES = readFileSync(path('E2_RESTORES_SQL', 'e2_sense_restores.PROPOSED.rev2.sql'), 'utf8');
+const FORWARD = readFileSync(path('E2_FORWARD_SQL', 'e2_english_content.PROPOSED.rev5.sql'), 'utf8');
+const ROLLBACK = readFileSync(path('E2_ROLLBACK_SQL', 'e2_english_content_rollback.PROPOSED.rev5.sql'), 'utf8');
+const RESTORES = readFileSync(path('E2_RESTORES_SQL', 'e2_sense_restores.PROPOSED.rev3.sql'), 'utf8');
 const RESTORES_ROLLBACK = readFileSync(
-  path('E2_RESTORES_ROLLBACK_SQL', 'e2_sense_restores_rollback.PROPOSED.rev2.sql'),
+  path('E2_RESTORES_ROLLBACK_SQL', 'e2_sense_restores_rollback.PROPOSED.rev3.sql'),
   'utf8',
 );
 const MANIFEST = readFileSync(path('E2_MANIFEST_SQL', 'dgsafe_v3.1.1_review_manifest.data.PROPOSED.sql'), 'utf8');
@@ -51,7 +51,7 @@ const client = (role: string, max = 2) =>
 
 let admin: Sql, own: Sql, app: Sql, app2: Sql, nob: Sql;
 let superadmin: string;
-let sa: Buffer;
+let sa: string;
 
 const uniq = () => randomBytes(4).toString('hex');
 const w = () => `e2w${uniq()}`.replace(/[0-9]/g, (d) => 'abcdefghij'.charAt(Number(d)));
@@ -71,7 +71,9 @@ async function session(
   account: string,
   opts: { mfa?: boolean; revoked?: boolean; expired?: boolean; staleCredential?: boolean } = {},
 ) {
-  const hash = createHash('sha256').update(randomBytes(32)).digest();
+  // [R5 F-1] The function argument is the raw cookie token; only its SHA-256 is stored, as hashToken() does.
+  const token = randomBytes(32).toString('base64url');
+  const hash = createHash('sha256').update(token, 'utf8').digest();
   const { cv } = (
     await own<{ cv: number }[]>`SELECT credential_version AS cv FROM public.accounts WHERE id = ${account}`
   )[0]!;
@@ -80,10 +82,10 @@ async function session(
     VALUES (${hash}, ${account}, ${opts.staleCredential ? cv + 1 : cv},
             now() + ${opts.expired ? '-1 minute' : '30 minutes'}::interval, now() + interval '8 hours',
             ${opts.mfa === false ? null : own`now()`}, ${opts.revoked ? own`now()` : null})`;
-  return hash;
+  return token;
 }
 const draft = (
-  s: Buffer,
+  s: string,
   lemma: string,
   extra: Partial<{ pos: string; synset: string | null; level: string; replaces: string | null }> = {},
 ) =>
@@ -213,7 +215,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       await tx.unsafe(`SET LOCAL search_path = pg_temp, english, public`);
       const [b] = await tx.unsafe(`SELECT english.is_blocked('${lemma}') AS blocked`);
       const [d] = await tx.unsafe(
-        `SELECT english.entry_create_draft('\\x${sa.toString('hex')}'::bytea, '${w()}', 'noun', NULL, 'beginner', 'M.', NULL) AS id`,
+        `SELECT english.entry_create_draft('${sa}', '${w()}', 'noun', NULL, 'beginner', 'M.', NULL) AS id`,
       );
       await tx.unsafe(
         `DROP TABLE pg_temp.blocklist; DROP TABLE pg_temp.sessions; DROP FUNCTION pg_temp.now(); DROP FUNCTION pg_temp.btrim(text)`,
@@ -293,8 +295,8 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       await session(superadmin, { revoked: true }),
       await session(superadmin, { expired: true }),
       await session(superadmin, { staleCredential: true }),
-      createHash('sha256').update('no such session').digest(),
-      Buffer.alloc(31),
+      randomBytes(32).toString('base64url'), // a well-formed token with no session
+      'x'.repeat(31), // too short
     ];
     for (const s of refused) {
       await expect(draft(s, w())).rejects.toMatchObject({ code: '42501' });
@@ -305,6 +307,38 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
         await tx`INSERT INTO english.core_entries (lemma, part_of_speech, level, meaning, created_by) VALUES (${w()}, 'noun', 'beginner', 'M.', ${parent})`;
       }),
     ).rejects.toThrow(/signed-in Super Admin/);
+  });
+
+  it('E2-F01 [R5 F-1] the stored session hash never works in place of the raw token, in any encoding', async () => {
+    const token = await session(superadmin); // live, MFA-verified Super Admin
+    const { h } = (
+      await own<
+        { h: Buffer }[]
+      >`SELECT id_hash AS h FROM public.sessions WHERE id_hash = sha256(convert_to(${token}, 'UTF8'))`
+    )[0]!;
+    const forms = [h.toString('hex'), `\\x${h.toString('hex')}`, h.toString('base64'), h.toString('base64url')];
+    for (const f of forms) {
+      await expect(draft(f, w())).rejects.toMatchObject({ code: '42501' });
+      await expect(app`SELECT * FROM english.entries_for_review(${f})`).rejects.toMatchObject({ code: '42501' });
+      await expect(
+        app`SELECT english.sense_restore_add(${f}, ${V}, 'insect', '02162607-n', 'r')`,
+      ).rejects.toMatchObject({ code: '42501' });
+      await expect(app`SELECT * FROM english.sense_restores_for_review(${f})`).rejects.toMatchObject({ code: '42501' });
+    }
+    // The raw token itself is accepted (control).
+    await expect(app`SELECT count(*) FROM english.entries_for_review(${token})`).resolves.toBeDefined();
+  });
+
+  it('E2-F02 [R5 F-1] no function in schema english takes a bytea argument; every actor path hashes the token', async () => {
+    const rows = await own<{ f: string }[]>`
+      SELECT p.oid::regprocedure::text AS f FROM pg_proc p
+      WHERE p.pronamespace = 'english'::regnamespace AND 'bytea'::regtype = ANY (p.proargtypes::regtype[])`;
+    expect(rows).toEqual([]);
+    const defs = await own<{ n: string; d: string }[]>`
+      SELECT p.proname AS n, pg_get_functiondef(p.oid) AS d FROM pg_proc p
+      WHERE p.pronamespace = 'english'::regnamespace AND p.proname IN ('content_actor', 'entries_for_review', 'sense_restores_for_review')`;
+    expect(defs).toHaveLength(3);
+    for (const { n, d } of defs) expect(d, n).toContain("sha256(pg_catalog.convert_to(p_token, 'UTF8'))");
   });
 
   it('E2-T03 a suspended Super Admin is refused, even with a live session', async () => {
@@ -619,7 +653,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
 
   it('E2-S03 the runtime role cannot call the internal helpers', async () => {
     for (const q of [
-      `SELECT english.content_actor('\\x${sa.toString('hex')}'::bytea)`,
+      `SELECT english.content_actor('${sa}')`,
       `SELECT english.content_writer()`,
       `SELECT english.content_end_write()`,
       `SELECT english.content_audit('${superadmin}', 'ENGLISH_X', '{}'::jsonb)`,
@@ -658,7 +692,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       `ALTER TABLE english.blocklist DISABLE TRIGGER ALL`,
       `DROP TRIGGER core_entries_before_write ON english.core_entries`,
       `DROP TABLE english.blocklist`,
-      `ALTER FUNCTION english.entry_approve(bytea, uuid) SECURITY INVOKER`,
+      `ALTER FUNCTION english.entry_approve(text, uuid) SECURITY INVOKER`,
       `GRANT INSERT ON english.core_entries TO aa_runtime`,
       `CREATE OR REPLACE FUNCTION english.is_blocked(p_lemma text, p_synset text DEFAULT NULL) RETURNS boolean LANGUAGE sql AS 'SELECT false'`,
       `ALTER TABLE english.sense_restores DISABLE TRIGGER ALL`,
@@ -682,7 +716,7 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       await tx.unsafe(`SET LOCAL search_path = pg_temp, public`);
       const [r] = await tx.unsafe(`SELECT english.is_blocked('${lemma}') AS blocked`);
       const [d] = await tx.unsafe(
-        `SELECT english.entry_create_draft('\\x${sa.toString('hex')}'::bytea, '${w()}', 'noun', NULL, 'beginner', 'M.', NULL) AS id`,
+        `SELECT english.entry_create_draft('${sa}', '${w()}', 'noun', NULL, 'beginner', 'M.', NULL) AS id`,
       );
       await tx.unsafe(`DROP TABLE pg_temp.english_blocklist; DROP FUNCTION pg_temp.now()`);
       return { blocked: r!.blocked, id: d!.id as string };
@@ -713,8 +747,8 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
       `SELECT english.is_blocked('x')`,
       `SELECT * FROM english.active_blocks()`,
       `SELECT * FROM english.active_restores()`,
-      `SELECT english.entry_approve('\\x00'::bytea, gen_random_uuid())`,
-      `SELECT english.sense_restore_add('\\x00'::bytea, '${V}', 'insect', '02162607-n', 'r')`,
+      `SELECT english.entry_approve('x', gen_random_uuid())`,
+      `SELECT english.sense_restore_add('x', '${V}', 'insect', '02162607-n', 'r')`,
     ]) {
       await expect(nob.unsafe(q), q).rejects.toMatchObject({ code: '42501' });
     }

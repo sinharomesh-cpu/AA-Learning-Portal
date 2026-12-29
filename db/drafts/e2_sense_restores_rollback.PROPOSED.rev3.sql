@@ -1,4 +1,5 @@
--- PROPOSED ROLLBACK, REVISION 2 (NOT APPROVED, NOT A MIGRATION) for e2_sense_restores.PROPOSED.rev2.sql.
+-- PROPOSED ROLLBACK, REVISION 3 (NOT APPROVED, NOT A MIGRATION) for e2_sense_restores.PROPOSED.rev3.sql.
+-- As Revision 2; only the function signatures follow the F-1 change.
 -- Refuses, and changes nothing, once any restore row exists (active or retired): restore history is review
 -- evidence. The pinned review manifest is removed only together with the restore table (nothing refers to it
 -- then). Audit rows stay (append-only).
@@ -10,10 +11,10 @@ BEGIN
   END IF;
   DROP TRIGGER blocklist_retire_restores ON english.blocklist;
   DROP FUNCTION english.blocklist_retire_restores();
-  DROP FUNCTION english.sense_restores_for_review(bytea);
+  DROP FUNCTION english.sense_restores_for_review(text);
   DROP FUNCTION english.active_restores();
-  DROP FUNCTION english.sense_restore_retire(bytea, uuid, text);
-  DROP FUNCTION english.sense_restore_add(bytea, text, text, text, text);
+  DROP FUNCTION english.sense_restore_retire(text, uuid, text);
+  DROP FUNCTION english.sense_restore_add(text, text, text, text, text);
   DROP TABLE english.sense_restores;
   DROP FUNCTION english.sense_restores_before_write();
   DROP FUNCTION english.review_version_load(text, text, text, english.review_manifest_row[]);

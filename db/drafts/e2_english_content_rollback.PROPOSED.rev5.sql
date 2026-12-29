@@ -1,6 +1,7 @@
--- PROPOSED ROLLBACK, REVISION 4 (NOT APPROVED, NOT A MIGRATION) for e2_english_content.PROPOSED.rev4.sql.
+-- PROPOSED ROLLBACK, REVISION 5 (NOT APPROVED, NOT A MIGRATION) for e2_english_content.PROPOSED.rev5.sql.
+-- As Revision 4; only the function signatures follow the F-1 change (raw text token, not the stored hash).
 -- Refuses, and changes nothing, once any core entry or block-list row exists (RD-1 rollback pattern), and
--- while the sense-restores extension (e2_sense_restores.PROPOSED.rev1.sql) is still installed: roll that
+-- while the sense-restores extension (e2_sense_restores.PROPOSED.rev3.sql) is still installed: roll that
 -- back first. Objects are dropped one by one and the schema with RESTRICT, so anything unexpected in
 -- `english` makes the rollback fail rather than be dropped silently.
 -- Not reversed on purpose: REVOKE CREATE ON SCHEMA public FROM PUBLIC (a hardening that other code does not
@@ -15,13 +16,13 @@ BEGIN
     RAISE EXCEPTION 'English dictionary content exists: rollback refused, nothing changed';
   END IF;
   DROP FUNCTION english.active_blocks();
-  DROP FUNCTION english.entries_for_review(bytea);
-  DROP FUNCTION english.block_lift(bytea, uuid, text);
-  DROP FUNCTION english.block_add(bytea, text, text, text);
-  DROP FUNCTION english.entry_retire(bytea, uuid, text);
-  DROP FUNCTION english.entry_approve(bytea, uuid);
-  DROP FUNCTION english.entry_update_draft(bytea, uuid, text, text, text, text, text);
-  DROP FUNCTION english.entry_create_draft(bytea, text, text, text, text, text, text, uuid);
+  DROP FUNCTION english.entries_for_review(text);
+  DROP FUNCTION english.block_lift(text, uuid, text);
+  DROP FUNCTION english.block_add(text, text, text, text);
+  DROP FUNCTION english.entry_retire(text, uuid, text);
+  DROP FUNCTION english.entry_approve(text, uuid);
+  DROP FUNCTION english.entry_update_draft(text, uuid, text, text, text, text, text);
+  DROP FUNCTION english.entry_create_draft(text, text, text, text, text, text, text, uuid);
   DROP FUNCTION english.content_audit(uuid, text, jsonb);
   DROP VIEW english.entries_for_children;
   DROP TABLE english.blocklist;
@@ -34,6 +35,6 @@ BEGIN
   DROP FUNCTION english.levels_frozen();
   DROP FUNCTION english.content_writer();
   DROP FUNCTION english.content_end_write();
-  DROP FUNCTION english.content_actor(bytea);
+  DROP FUNCTION english.content_actor(text);
   DROP SCHEMA english RESTRICT;
 END $$;
