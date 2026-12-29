@@ -93,6 +93,8 @@ export interface AdminRow {
   email: string;
   status: string;
   invited: boolean;
+  /** Has a confirmed authenticator (R-3: only an Admin without one can have set-up reopened). */
+  enrolled: boolean;
   permissions: AdminPermission[];
 }
 
@@ -105,9 +107,12 @@ export async function listAdmins(sql: Db, actorId: string): Promise<AdminRow[] |
       email: string;
       status: string;
       invited: boolean;
+      enrolled: boolean;
       permissions: AdminPermission[] | null;
     }>
-  >`SELECT a.id, a.display_name AS name, a.email, a.status, a.password_hash IS NULL AS invited, p.permissions
+  >`SELECT a.id, a.display_name AS name, a.email, a.status, a.password_hash IS NULL AS invited,
+           EXISTS (SELECT 1 FROM mfa_factors f WHERE f.account_id = a.id AND f.confirmed_at IS NOT NULL) AS enrolled,
+           p.permissions
     FROM accounts a LEFT JOIN admin_permissions p ON p.account_id = a.id
     WHERE a.role = 'admin' ORDER BY a.created_at, a.id`;
   return rows.map((r) => ({ ...r, permissions: r.permissions ?? [] }));
@@ -169,6 +174,27 @@ export async function updateAdmin(
 }
 
 /** Sends a fresh set-password link to an Admin who has not set a password yet. */
+/**
+ * R-3 (PO-22): the Super Admin, with a security code, reopens an Admin's 24-hour security-code set-up. The
+ * database revokes the Admin's sessions, removes any unconfirmed secret and writes MFA_ENROL_WINDOW_OPENED. An
+ * Admin who already has a confirmed authenticator is refused (it is never replaced this way).
+ */
+export async function reopenAdminEnrolment(
+  sql: Sql,
+  actor: AdminActor,
+  adminId: string,
+  now: Date = new Date(),
+): Promise<{ ok: true } | Denied> {
+  if (!(await mayAct(sql, actor.accountId, 'superadmin'))) return DENIED;
+  try {
+    await sql`SELECT aa_security.superadmin_reopen_enrolment(${actor.sessionToken}, ${adminId}, ${now})`;
+    return { ok: true };
+  } catch (e) {
+    if ((e as { code?: string }).code === '42501') return DENIED;
+    throw e;
+  }
+}
+
 export async function resendAdminInvite(
   sql: Sql,
   actorId: string,

@@ -7,6 +7,7 @@ import {
   createAdmin,
   decideProfileChange,
   decideTeacher,
+  reopenAdminEnrolment,
   resendAdminInvite,
   setAccountActive,
   type AdminActor,
@@ -83,6 +84,12 @@ export async function updateAdminAction(_prev: AdminFormState, fd: FormData): Pr
   if (str(fd, 'op') === 'resend') {
     const r = await resendAdminInvite(db(), actorId, adminId, await siteBaseUrl());
     return r.ok ? { notice: 'A new set-password link was sent.' } : NOT_ALLOWED;
+  }
+  if (str(fd, 'op') === 'reopen') {
+    const r = await reopenAdminEnrolment(db(), await adminActor(), adminId);
+    if (!r.ok) return NOT_ALLOWED;
+    revalidatePath('/admin/admins');
+    return { notice: 'Security-code set-up is open again for 24 hours. They must sign in with their password first.' };
   }
   const r = await updateAdmin(db(), await adminActor(), adminId, {
     permissions: list(fd, 'permissions'),

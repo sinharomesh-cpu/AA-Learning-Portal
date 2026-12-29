@@ -165,7 +165,7 @@ export function AdminRowForm({
   admin,
   oversight = false,
 }: {
-  admin: { id: string; name: string; status: string; invited: boolean; permissions: string[] };
+  admin: { id: string; name: string; status: string; invited: boolean; enrolled?: boolean; permissions: string[] };
   oversight?: boolean;
 }) {
   const [state, action, pending] = useActionState<AdminFormState, FormData>(updateAdminAction, {});
@@ -204,6 +204,12 @@ export function AdminRowForm({
         {admin.invited && admin.status === 'active' ? (
           <Button type="submit" name="op" value="resend" variant="secondary" inactive={pending}>
             Send a new set-password link
+          </Button>
+        ) : null}
+        {!admin.invited && admin.enrolled === false && admin.status === 'active' ? (
+          // R-3 (PO-22): only for an Admin with no confirmed authenticator.
+          <Button type="submit" name="op" value="reopen" variant="secondary" inactive={pending}>
+            Open security-code set-up again (24 hours)
           </Button>
         ) : null}
         <Button variant="secondary" onClick={() => setOpen(false)}>

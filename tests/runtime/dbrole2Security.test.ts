@@ -63,6 +63,9 @@ async function verified(account: string): Promise<string> {
   return t;
 }
 async function enrol(account: string) {
+  // R-3 (0043): set-up needs an open window; these accounts never used a set-up link, so open one fixture-side.
+  await owner`INSERT INTO aa_security.enrolment_windows (account_id, reason, opened_at, expires_at)
+              VALUES (${account}, 'password_set', now(), now() + interval '24 hours') ON CONFLICT (account_id) DO NOTHING`;
   const t = await session(account);
   const { s } = await one(rt<{ s: Buffer }[]>`SELECT aa_security.mfa_enrol_start(${t}, ${NOW()}) AS s`);
   const { r } = await one(

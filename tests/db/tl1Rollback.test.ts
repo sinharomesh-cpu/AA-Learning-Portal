@@ -217,6 +217,7 @@ describe('TL-1 rollback (0032)', () => {
         '0040_rd1a_concept_diagram_limits.sql',
         '0041_rd1_admin_content_oversight.sql',
         '0042_db_role2_security_functions.sql',
+        '0043_r3_admin_enrolment_window.sql',
       ]);
     } finally {
       await a.end();

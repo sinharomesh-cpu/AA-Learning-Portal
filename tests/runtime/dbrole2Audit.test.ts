@@ -69,6 +69,11 @@ async function session(account: string, role = 'adult') {
   await rt`SELECT aa_security.session_create(${t}, ${account}, ${role === 'student' ? 'child' : 'email'}, ${NOW()})`;
   return t;
 }
+/** R-3 (0043): an open set-up window, fixture-side (these accounts never used a set-up link). */
+async function window(account: string) {
+  await owner`INSERT INTO aa_security.enrolment_windows (account_id, reason, opened_at, expires_at)
+              VALUES (${account}, 'password_set', now(), now() + interval '24 hours') ON CONFLICT (account_id) DO NOTHING`;
+}
 async function verified(account: string) {
   const t = await session(account);
   await owner`UPDATE sessions SET mfa_verified_at = now() WHERE id_hash = sha256(convert_to(${t}, 'UTF8'))`;
@@ -105,6 +110,7 @@ beforeAll(async () => {
   superId = (
     await one(rt<{ id: string }[]>`SELECT aa_security.owner_bootstrap('o@example.com', 'O', 'UTC', ${NOW()}) AS id`)
   ).id;
+  await window(superId);
   superTok = await session(superId);
   superSecret = (await one(rt<{ s: Buffer }[]>`SELECT aa_security.mfa_enrol_start(${superTok}, ${NOW()}) AS s`)).s;
   await rt`SELECT aa_security.mfa_check(${superTok}, ${codeAt(superSecret, 0)}, true, ${NOW()})`;
@@ -180,6 +186,12 @@ describe('AU: a direct call writes the application’s audit row, exactly once',
     const at = await verified(a);
     expect(await rows(() => rt`SELECT aa_security.mfa_reset_own(${at}, ${NOW()})`)).toEqual([
       ev('MFA_RESET', 'success', a, a),
+      // R-3 (0043): the verified owner may set up a new authenticator: a window opens.
+      expect.objectContaining({
+        event_type: 'MFA_ENROL_WINDOW_OPENED',
+        subject_id: a,
+        details: expect.objectContaining({ reason: 'own_reset' }),
+      }),
     ]);
   });
 
@@ -191,6 +203,7 @@ describe('AU: a direct call writes the application’s audit row, exactly once',
         >`SELECT aa_security.superadmin_create_admin(${superTok}, ${`b${uniq()}@example.com`}, 'B', '{audit_log}', ${NOW()}) AS id`,
       )
     ).id;
+    await window(a);
     const t = await session(a);
     const s = (await one(rt<{ s: Buffer }[]>`SELECT aa_security.mfa_enrol_start(${t}, ${NOW()}) AS s`)).s;
     expect(s).toBeTruthy();
@@ -468,9 +481,16 @@ describe('AX: a change cannot commit without its audit row', () => {
       'session_revoke_account',
       'mfa_enrol_start',
       'mfa_pending_secret',
+      'mfa_enrol_state', // R-3 (0043): read-only
     ];
     const missing = fns
-      .filter((x) => !unaudited.includes(x.f) && !x.body.includes('aa_security.audit('))
+      // R-3 (0043): window_open() writes MFA_ENROL_WINDOW_OPENED for the reopen function.
+      .filter(
+        (x) =>
+          !unaudited.includes(x.f) &&
+          !x.body.includes('aa_security.audit(') &&
+          !x.body.includes('aa_security.window_open('),
+      )
       .map((x) => x.f);
     expect(missing).toEqual([]);
     expect(
