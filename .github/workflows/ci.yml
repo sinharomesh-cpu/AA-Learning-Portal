@@ -25,6 +25,8 @@ jobs:
       - run: npx -y npm@${NPM_VERSION} ci --no-audit
       - run: npm run lint
       - run: npx prettier --check .
+      # M2 (PO-26): the migration credential may appear only in the protected migration job.
+      - run: node scripts/check-migration-credential.mjs
 
   typecheck:
     runs-on: ubuntu-latest
