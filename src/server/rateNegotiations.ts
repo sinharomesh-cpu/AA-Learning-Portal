@@ -88,22 +88,8 @@ export async function updateRateLimits(
     if (!Number.isInteger(next[key]) || next[key] < min || next[key] > max) return { ok: false, reason: 'invalid' };
   }
   await sql.begin(async (tx) => {
-    for (const [key, value] of [
-      ['rate_active_per_parent', next.activePerParent],
-      ['rate_new_per_day', next.newPerDay],
-    ] as const) {
-      await tx`SELECT aa_security.superadmin_set_setting(${actorIn.sessionToken}, ${key}, ${value}, ${now})`;
-    }
-    await writeAudit(
-      tx,
-      {
-        type: 'RATE_LIMITS_CHANGED',
-        outcome: 'success',
-        actorId,
-        details: { activePerParent: next.activePerParent, newPerDay: next.newPerDay },
-      },
-      now,
-    );
+    // rev 3: both limits and their one RATE_LIMITS_CHANGED row, written by the database.
+    await tx`SELECT aa_security.superadmin_set_rate_limits(${actorIn.sessionToken}, ${next.activePerParent}, ${next.newPerDay}, ${now})`;
   });
   return { ok: true, limits: next };
 }

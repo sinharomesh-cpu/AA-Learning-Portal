@@ -4,7 +4,6 @@ import { generateURI } from 'otplib';
 import QRCode from 'qrcode';
 import { brand } from '@/config/brand';
 import type { Db, Sql } from '@/server/db/client';
-import { writeAudit } from './audit';
 
 /**
  * Second factor for the Super Admin (and, from WP2-5b, Admins): OC-21, OC-50, board M-26/66.
@@ -90,11 +89,6 @@ export interface MfaSession {
 export async function replaceRecoveryCodes(sql: Db, session: MfaSession, now: Date = new Date()): Promise<string[]> {
   const [row] = await sql<Array<{ codes: string[] }>>`
     SELECT aa_security.recovery_codes_issue(${session.sessionToken}, ${now}) AS codes`;
-  await writeAudit(
-    sql,
-    { type: 'RECOVERY_CODES_CREATED', outcome: 'success', actorId: session.accountId, subjectId: session.accountId },
-    now,
-  );
   return row!.codes;
 }
 
@@ -155,15 +149,9 @@ export type CodeResult = { ok: true } | { ok: false; reason: 'wrong_code' } | { 
 
 type CodeFailure = Exclude<CodeResult, { ok: true }>;
 
-/** Audits a wrong code; the database has already counted it (and signed the session out at the limit). */
-async function failure(sql: Db, accountId: string, type: string, outcome: string, now: Date): Promise<CodeFailure> {
-  const signedOut = outcome === 'signed_out';
-  await writeAudit(
-    sql,
-    { type, outcome: 'failure', actorId: accountId, subjectId: accountId, details: { signedOut } },
-    now,
-  );
-  return signedOut ? { ok: false, reason: 'signed_out' } : { ok: false, reason: 'wrong_code' };
+/** Maps a wrong code; the database has counted and audited it (and signed the session out at the limit). */
+function failure(outcome: string): CodeFailure {
+  return outcome === 'signed_out' ? { ok: false, reason: 'signed_out' } : { ok: false, reason: 'wrong_code' };
 }
 
 async function check(sql: Db, token: string, code: string, enrolment: boolean, now: Date): Promise<string> {
@@ -180,12 +168,7 @@ export async function confirmEnrolment(
 ): Promise<{ ok: true; recoveryCodes: string[] } | CodeFailure> {
   return sql.begin(async (tx) => {
     const r = await check(tx, input.sessionToken, input.code, true, now);
-    if (r !== 'ok') return failure(tx, input.accountId, 'MFA_ENROL_FAILED', r, now);
-    await writeAudit(
-      tx,
-      { type: 'MFA_ENROLLED', outcome: 'success', actorId: input.accountId, subjectId: input.accountId },
-      now,
-    );
+    if (r !== 'ok') return failure(r);
     const recoveryCodes = await replaceRecoveryCodes(tx, input, now);
     return { ok: true as const, recoveryCodes };
   });
@@ -199,12 +182,7 @@ export async function verifyMfaCode(
 ): Promise<CodeResult> {
   return sql.begin(async (tx) => {
     const r = await check(tx, input.sessionToken, input.code, false, now);
-    if (r !== 'ok') return failure(tx, input.accountId, 'MFA_FAILED', r, now);
-    await writeAudit(
-      tx,
-      { type: 'MFA_SUCCEEDED', outcome: 'success', actorId: input.accountId, subjectId: input.accountId },
-      now,
-    );
+    if (r !== 'ok') return failure(r);
     return { ok: true as const };
   });
 }
@@ -218,19 +196,8 @@ export async function redeemRecoveryCode(
   return sql.begin(async (tx) => {
     const [row] = await tx<Array<{ r: string }>>`
       SELECT aa_security.mfa_redeem_recovery(${input.sessionToken}, ${input.code}, ${now}) AS r`;
-    if (row!.r !== 'ok') return failure(tx, input.accountId, 'RECOVERY_CODE_FAILED', row!.r, now);
+    if (row!.r !== 'ok') return failure(row!.r);
     const remaining = await recoveryCodesLeft(tx, input.accountId);
-    await writeAudit(
-      tx,
-      {
-        type: 'RECOVERY_CODE_USED',
-        outcome: 'success',
-        actorId: input.accountId,
-        subjectId: input.accountId,
-        details: { remaining },
-      },
-      now,
-    );
     return { ok: true as const, remaining };
   });
 }
@@ -248,10 +215,5 @@ export function mfaRecent(mfaVerifiedAt: Date | null, now: Date = new Date()): b
 export async function resetAuthenticator(sql: Sql, session: MfaSession, now: Date = new Date()): Promise<void> {
   await sql.begin(async (tx) => {
     await tx`SELECT aa_security.mfa_reset_own(${session.sessionToken}, ${now})`;
-    await writeAudit(
-      tx,
-      { type: 'MFA_RESET', outcome: 'success', actorId: session.accountId, subjectId: session.accountId },
-      now,
-    );
   });
 }

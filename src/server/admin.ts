@@ -141,17 +141,6 @@ export async function createAdmin(
       SELECT aa_security.superadmin_create_admin(${actor.sessionToken}, ${email}, ${name}, ${permissions}, ${now}) AS id`;
     const adminId = row!.id;
     await issueSetPassword(tx, { id: adminId, email, name }, 'admin_invite', input.baseUrl, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'ADMIN_CREATED',
-        outcome: 'success',
-        actorId,
-        subjectId: adminId,
-        details: { permissions: permissions.join(',') },
-      },
-      now,
-    );
     return { ok: true as const, adminId };
   });
 }
@@ -173,19 +162,8 @@ export async function updateAdmin(
       SELECT status FROM accounts WHERE id = ${adminId} AND role = 'admin' FOR UPDATE`;
     if (!admin) return NOT_FOUND;
     // DB-ROLE-2: permissions, status and sign-out in one protected call (Super Admin only).
+    // rev 3: ADMIN_UPDATED {permissions, status} is written by the function.
     await tx`SELECT aa_security.superadmin_set_admin(${actor.sessionToken}, ${adminId}, ${permissions}, ${input.active}, ${now})`;
-    const status = input.active ? 'active' : 'deactivated';
-    await writeAudit(
-      tx,
-      {
-        type: 'ADMIN_UPDATED',
-        outcome: 'success',
-        actorId,
-        subjectId: adminId,
-        details: { permissions: permissions.join(','), status },
-      },
-      now,
-    );
     return { ok: true as const };
   });
 }
@@ -352,11 +330,6 @@ export async function createAccount(
       await tx`INSERT INTO teacher_profiles (account_id, origin, approval_status) VALUES (${accountId}, 'admin_created', 'draft')`;
     }
     await issueSetPassword(tx, { id: accountId, email, name }, 'account_created_set_password', input.baseUrl, now);
-    await writeAudit(
-      tx,
-      { type: 'ACCOUNT_CREATED', outcome: 'success', actorId, subjectId: accountId, details: { role } },
-      now,
-    );
     return { ok: true as const, accountId };
   });
 }
@@ -398,11 +371,6 @@ export async function updateAccount(
         dedupeKey: `account_email_changed:${accountId}:${now.getTime()}`,
       });
     }
-    await writeAudit(
-      tx,
-      { type: 'ACCOUNT_UPDATED', outcome: 'success', actorId, subjectId: accountId, details: { changed } },
-      now,
-    );
     return { ok: true as const };
   });
 }
@@ -438,11 +406,6 @@ export async function setAccountActive(
             ? 'active'
             : 'pending_email';
       await tx`SELECT aa_security.admin_set_status(${actor.sessionToken}, ${accountId}, ${status}, NULL, ${now})`;
-      await writeAudit(
-        tx,
-        { type: 'ACCOUNT_REACTIVATED', outcome: 'success', actorId, subjectId: accountId, details: { status } },
-        now,
-      );
     } else {
       // The protected function also signs the account out.
       await tx`SELECT aa_security.admin_set_status(${actor.sessionToken}, ${accountId}, 'deactivated', ${reason}, ${now})`;
@@ -459,17 +422,6 @@ export async function setAccountActive(
                 AND o.status = 'active' AND p.status = 'active')`;
         for (const child of children) await revokeAllSessions(tx, child.id, now);
       }
-      await writeAudit(
-        tx,
-        {
-          type: 'ACCOUNT_DEACTIVATED',
-          outcome: 'success',
-          actorId,
-          subjectId: accountId,
-          details: { role: account.role },
-        },
-        now,
-      );
     }
     return { ok: true as const };
   });
@@ -633,11 +585,20 @@ export async function decideTeacher(
       // CR-16 Q-2: "changes requested" is told in AA Pro; "not approved" creates no notification.
       if (input.decision === 'changes') await teacherDecision(tx, teacherId, 'changes_requested', t.submitted_at, now);
     }
-    await writeAudit(
-      tx,
-      { type: 'TEACHER_DECISION', outcome: 'success', actorId, subjectId: teacherId, details: { decision: approval } },
-      now,
-    );
+    // rev 3: an approval's TEACHER_DECISION row is written by admin_approve_teacher.
+    if (input.decision !== 'approve') {
+      await writeAudit(
+        tx,
+        {
+          type: 'TEACHER_DECISION',
+          outcome: 'success',
+          actorId,
+          subjectId: teacherId,
+          details: { decision: approval },
+        },
+        now,
+      );
+    }
     return { ok: true as const };
   });
 }

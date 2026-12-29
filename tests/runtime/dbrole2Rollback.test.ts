@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inject } from 'vitest';
 import { migrate } from '../../scripts/db-migrate.mjs';
+import { applyF2IfOn } from './harnessDb';
 
 /** DB-ROLE-2 rollback of 0042 (PROPOSED, stage R-A): works on a database with no sealed data; refuses otherwise. */
 const require = createRequire(import.meta.url);
@@ -21,6 +22,7 @@ beforeAll(async () => {
   u.pathname = `/${dbName}`;
   owner = pg(u.toString(), { max: 1, onnotice: () => {} });
   await migrate(owner);
+  await applyF2IfOn(owner, dbName); // F-2 coverage run (AA_RUNTIME_F2=on)
 }, 120_000);
 afterAll(async () => {
   await owner?.end();

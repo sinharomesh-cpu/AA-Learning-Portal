@@ -57,7 +57,7 @@ export async function setPricingV2(
     } else {
       await tx`SELECT aa_security.superadmin_set_setting(${actorIn.sessionToken}, 'pricing_model_v2', NULL, ${now})`;
     }
-    await writeAudit(tx, { type: 'PRICING_MODEL_SWITCHED', outcome: 'success', actorId, details: { on } }, now);
+    // rev 3: PRICING_MODEL_SWITCHED is written by superadmin_set_setting.
     return { ok: true } as const;
   });
 }

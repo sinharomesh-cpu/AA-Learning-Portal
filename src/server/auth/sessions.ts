@@ -81,8 +81,10 @@ export async function createSession(
   policyFor(account.role); // an unknown role is a programming error, as before
   const token = newToken();
   // The database copies the account's current credential version and applies the same role policy.
+  // rev 3: the database also writes the sign-in audit row (SIGN_IN for adults, CHILD_LOGIN_SUCCEEDED for children).
+  const method = account.role === 'student' ? 'child' : 'email';
   const [row] = await sql<Array<{ abs: Date }>>`
-    SELECT aa_security.session_create(${token}, ${account.id}, ${now}) AS abs`;
+    SELECT aa_security.session_create(${token}, ${account.id}, ${method}, ${now}) AS abs`;
   return { token, absoluteExpiresAt: row!.abs };
 }
 

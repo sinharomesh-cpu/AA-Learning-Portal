@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inject } from 'vitest';
 import { migrate } from '../../scripts/db-migrate.mjs';
+import { applyF2IfOn } from './harnessDb';
 
 /**
  * DB-ROLE-2 rev 2 (migration 0042, provisional number): protected functions for the sensitive tables, with
@@ -51,7 +52,8 @@ const one = async <T>(p: PromiseLike<T[]>) => (await p)[0]!;
 
 async function session(account: string): Promise<string> {
   const t = tok();
-  await rt`SELECT aa_security.session_create(${t}, ${account}, ${NOW()})`;
+  const { role } = await one(owner<{ role: string }[]>`SELECT role FROM accounts WHERE id = ${account}`);
+  await rt`SELECT aa_security.session_create(${t}, ${account}, ${role === 'student' ? 'child' : 'email'}, ${NOW()})`;
   return t;
 }
 /** Fixture-side: a session that passed the security code now (for tier P tests). */
@@ -83,6 +85,7 @@ beforeAll(async () => {
   u.pathname = `/${dbName}`;
   owner = pg(u.toString(), { max: 2, onnotice: () => {} });
   await migrate(owner);
+  await applyF2IfOn(owner, dbName); // F-2 coverage run (AA_RUNTIME_F2=on)
   // Production tolerance (5 minutes) for this database: the tests here use the real clock.
   await owner`UPDATE aa_security.settings SET value = interval '5 minutes' WHERE key = 'clock_tolerance'`;
   await owner.unsafe(await readFile(GRANTS, 'utf8'));
@@ -415,8 +418,8 @@ describe('DB-ROLE-2 negative: a compromised runtime credential cannot escalate (
   it('N17 sessions start only for accounts allowed to sign in, and never MFA-verified', async () => {
     const { parent } = await family();
     await owner`UPDATE accounts SET status = 'suspended' WHERE id = ${parent}`;
-    expect(await code(rt`SELECT aa_security.session_create(${tok()}, ${parent}, ${NOW()})`)).toBe('42501');
-    expect(await code(rt`SELECT aa_security.session_create('short', ${superId}, ${NOW()})`)).toBe('22023');
+    expect(await code(rt`SELECT aa_security.session_create(${tok()}, ${parent}, 'email', ${NOW()})`)).toBe('42501');
+    expect(await code(rt`SELECT aa_security.session_create('short', ${superId}, 'email', ${NOW()})`)).toBe('22023');
     const t = await session(superId);
     expect(
       (await one(rt<{ m: Date | null }[]>`SELECT mfa_verified_at AS m FROM aa_security.session_lookup(${t}, ${NOW()})`))
@@ -435,11 +438,8 @@ describe('DB-ROLE-2 negative: a compromised runtime credential cannot escalate (
     ).toBe('42501');
     const { child } = await family();
     expect(
-      (
-        await one(
-          rt<{ r: boolean }[]>`SELECT aa_security.account_set_password(${child}, ${HASH}, false, ${NOW()}) AS r`,
-        )
-      ).r,
+      (await one(rt<{ r: boolean }[]>`SELECT aa_security.account_set_password(${child}, ${HASH}, NULL, ${NOW()}) AS r`))
+        .r,
     ).toBe(false);
   });
 
@@ -539,7 +539,9 @@ describe('DB-ROLE-2 positive: the operations the application needs still work (P
     expect(
       (
         await one(
-          rt<{ r: boolean }[]>`SELECT aa_security.account_set_password(${parent}, ${HASH}, true, ${NOW()}) AS r`,
+          rt<
+            { r: boolean }[]
+          >`SELECT aa_security.account_set_password(${parent}, ${HASH}, 'password_reset', ${NOW()}) AS r`,
         )
       ).r,
     ).toBe(true);

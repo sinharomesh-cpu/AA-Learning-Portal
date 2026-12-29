@@ -847,11 +847,6 @@ async function removeLinks(
       AND NOT EXISTS (SELECT 1 FROM teacher_student_links l WHERE l.teacher_id = a.id AND l.status <> 'removed')`;
   if (withdraw) {
     await tx`SELECT aa_security.teacher_invite_status(${parentId}, ${teacherId}, true, ${WITHDRAWN}, ${now})`;
-    await writeAudit(
-      tx,
-      { type: 'TEACHER_REQUEST_WITHDRAWN', outcome: 'success', actorId: parentId, subjectId: teacherId },
-      now,
-    );
   }
 }
 

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inject } from 'vitest';
 import { migrate } from '../../scripts/db-migrate.mjs';
+import { applyF2IfOn } from './harnessDb';
 
 /**
  * DB-ROLE-3 Stage A (PROPOSED, not approved): column-level grants and identity triggers on the
@@ -75,6 +76,7 @@ beforeAll(async () => {
   u.pathname = `/${dbName}`;
   owner = pg(u.toString(), { max: 2, onnotice: () => {} });
   await migrate(owner);
+  await applyF2IfOn(owner, dbName); // F-2 coverage run (AA_RUNTIME_F2=on)
   await owner.unsafe(await readFile('db/drafts/dbrole3_stageA_triggers.PROPOSED.sql', 'utf8'));
   await owner.unsafe(await readFile('db/drafts/dbrole3_stageA_grants.PROPOSED.sql', 'utf8'));
   await owner`INSERT INTO accounts (role, status, email, display_name) VALUES ('superadmin', 'active', 'owner@example.com', 'O')`;

@@ -174,16 +174,19 @@ export async function signUp(sql: Sql, input: SignUpInput, now: Date = new Date(
     });
     return { existed: false as const, accountId };
   });
-  await writeAudit(
-    sql,
-    {
-      type: result.existed ? 'SIGN_UP_EXISTING_EMAIL' : 'SIGN_UP',
-      outcome: 'success',
-      subjectId: result.accountId,
-      details: { role: input.role },
-    },
-    now,
-  );
+  // DB-ROLE-2 rev 3: SIGN_UP for a new account is written by account_register in the same transaction.
+  if (result.existed) {
+    await writeAudit(
+      sql,
+      {
+        type: 'SIGN_UP_EXISTING_EMAIL',
+        outcome: 'success',
+        subjectId: result.accountId,
+        details: { role: input.role },
+      },
+      now,
+    );
+  }
   return { ok: true, maskedEmail: maskEmail(email) };
 }
 
@@ -200,7 +203,6 @@ export async function confirmEmail(sql: Sql, token: string, now: Date = new Date
     const [row] = await tx<Array<{ role: AdultRole | null }>>`
       SELECT aa_security.account_confirm_email(${accountId}, ${now}) AS role`;
     if (!row?.role) return { ok: false as const, reason: 'used' as const };
-    await writeAudit(tx, { type: 'EMAIL_CONFIRMED', outcome: 'success', subjectId: accountId }, now);
     return { ok: true as const, accountId, role: row.role };
   });
 }
@@ -300,14 +302,8 @@ export async function signInWithEmail(
   }
   // Super Admin (and later Admins) continue to the second-factor step (M-26) before any admin
   // page opens: their session starts without `mfa_verified_at` (OC-50, server/authz.ts).
-  await Promise.all([
-    cleared,
-    writeAudit(
-      sql,
-      { type: 'SIGN_IN', outcome: 'success', subjectId: account.id, actorId: account.id, details: { method: 'email' } },
-      now,
-    ),
-  ]);
+  // DB-ROLE-2 rev 3: the SIGN_IN success row is written by the database when the session is created.
+  await cleared;
   return {
     ok: true,
     account: {
@@ -378,7 +374,8 @@ export async function setPasswordWithToken(
   const result = await sql.begin(async (tx) => {
     const accountId = await consumeToken(tx, input.token, input.purpose, now);
     if (!accountId) return null;
-    await tx`SELECT aa_security.account_set_password(${accountId}, ${passwordHash}, true, ${now})`;
+    // rev 3: the database writes PASSWORD_SET {via} with the change.
+    await tx`SELECT aa_security.account_set_password(${accountId}, ${passwordHash}, ${input.purpose}, ${now})`;
     const [row] = await tx<Array<{ email: string; display_name: string }>>`
       SELECT email, display_name FROM accounts WHERE id = ${accountId}`;
     await revokeAllSessions(tx, accountId, now);
@@ -393,17 +390,6 @@ export async function setPasswordWithToken(
         dedupeKey: `password_changed:${accountId}:${now.getTime()}`,
       });
     }
-    await writeAudit(
-      tx,
-      {
-        type: 'PASSWORD_SET',
-        outcome: 'success',
-        subjectId: accountId,
-        actorId: accountId,
-        details: { via: input.purpose },
-      },
-      now,
-    );
     return accountId;
   });
   return result ? { ok: true, accountId: result } : { ok: false, reason: 'used' };
@@ -431,7 +417,8 @@ export async function changePassword(
   if (problem) return { ok: false, reason: 'password', problem };
   const passwordHash = await hashPassword(input.newPassword);
   await sql.begin(async (tx) => {
-    await tx`SELECT aa_security.account_set_password(${input.accountId}, ${passwordHash}, false, ${now})`;
+    // rev 3: the database writes PASSWORD_CHANGE (success) with the change.
+    await tx`SELECT aa_security.account_set_password(${input.accountId}, ${passwordHash}, NULL, ${now})`;
     await revokeAllSessions(tx, input.accountId, now);
     await queueEmail(tx, {
       to: account!.email,
@@ -439,11 +426,6 @@ export async function changePassword(
       payload: { name: account!.display_name, when: now.toISOString() },
       dedupeKey: `password_changed:${input.accountId}:${now.getTime()}`,
     });
-    await writeAudit(
-      tx,
-      { type: 'PASSWORD_CHANGE', outcome: 'success', actorId: input.accountId, subjectId: input.accountId },
-      now,
-    );
   });
   return { ok: true };
 }

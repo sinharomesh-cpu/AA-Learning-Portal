@@ -271,11 +271,6 @@ export async function createChild(
         const id = account!.id;
         await tx`INSERT INTO student_profiles (account_id, grade, curriculum, subjects, avatar)
                  VALUES (${id}, ${input.grade}, ${input.curriculum}, ${subjects}, ${input.avatar})`;
-        await writeAudit(
-          tx,
-          { type: 'CHILD_CREDENTIALS_CREATED', outcome: 'success', actorId: parentId, subjectId: id },
-          now,
-        );
         return id;
       });
       return { ok: true, childId, username, password };
@@ -381,11 +376,6 @@ export async function resetChildPassword(
     await clearAccountLock(tx, 'username', g.child.username);
     await writeAudit(
       tx,
-      { type: 'CHILD_PASSWORD_RESET', outcome: 'success', actorId: actor.parentId, subjectId: childId },
-      now,
-    );
-    await writeAudit(
-      tx,
       {
         type: 'CHILD_SESSIONS_REVOKED',
         outcome: 'success',
@@ -472,16 +462,6 @@ export async function setChildPaused(
     if (!g.ok) return g;
     await tx`SELECT aa_security.child_set_paused(${actor.parentId}, ${childId}, ${paused}, ${now})`;
     if (paused) await revokeAllSessions(tx, childId, now);
-    await writeAudit(
-      tx,
-      {
-        type: paused ? 'CHILD_PAUSED' : 'CHILD_RESUMED',
-        outcome: 'success',
-        actorId: actor.parentId,
-        subjectId: childId,
-      },
-      now,
-    );
     return { ok: true as const };
   });
 }
@@ -601,11 +581,6 @@ export async function signInChild(
     );
     return { ok: false, reason: 'paused' };
   }
-  await writeAudit(
-    sql,
-    { type: 'CHILD_LOGIN_SUCCEEDED', outcome: 'success', subjectId: account.id, actorId: account.id },
-    now,
-  );
   return { ok: true, account: { id: account.id, role: 'student', credential_version: account.credential_version } };
 }
 

@@ -88,16 +88,6 @@ export async function updateStorageSettings(
     for (const key of changed) {
       // DB-ROLE-2: Super Admin with a verified session; allowlisted key and range checked again.
       await tx`SELECT aa_security.superadmin_set_setting(${actorIn.sessionToken}, ${key}, ${merged[key]}, ${now})`;
-      await writeAudit(
-        tx,
-        {
-          type: 'STORAGE_LIMIT_CHANGED',
-          outcome: 'success',
-          actorId,
-          details: { setting: key, from: current[key], to: merged[key] },
-        },
-        now,
-      );
     }
     return { ok: true as const, settings: merged };
   });

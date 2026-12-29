@@ -66,7 +66,9 @@ export async function requestOwnerSetup(
                VALUES (${accountId}, 'set_password', ${hashToken(token)},
                        ${new Date(now.getTime() + SET_PASSWORD_HOURS * 3_600_000)}, ${now})`;
     }
-    await writeAudit(tx, { type: 'OWNER_SETUP_REQUESTED', outcome: 'success', subjectId: accountId }, now);
+    // rev 3: a new owner account's row is written by owner_bootstrap; a repeated request is recorded here.
+    if (existing)
+      await writeAudit(tx, { type: 'OWNER_SETUP_REQUESTED', outcome: 'success', subjectId: accountId }, now);
   });
   return { ok: true };
 }

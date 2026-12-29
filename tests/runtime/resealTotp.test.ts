@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inject } from 'vitest';
 import { migrate } from '../../scripts/db-migrate.mjs';
+import { applyF2IfOn } from './harnessDb';
 import { run as runScript, totp } from '../../scripts/reseal-totp.PROPOSED.mjs';
 
 /**
@@ -49,7 +50,7 @@ const run = runScript as unknown as (step: string, sql: Pg, auth: string, log: (
 
 async function check(id: string, c: string) {
   const t = randomBytes(32).toString('base64url');
-  await rt`SELECT aa_security.session_create(${t}, ${id}, ${new Date()})`;
+  await rt`SELECT aa_security.session_create(${t}, ${id}, 'email', ${new Date()})`;
   try {
     const [r] = await rt<{ r: string }[]>`SELECT aa_security.mfa_check(${t}, ${c}, false, ${new Date()}) AS r`;
     return r!.r;
@@ -67,6 +68,7 @@ beforeAll(async () => {
   u.pathname = `/${dbName}`;
   owner = pg(u.toString(), { max: 2, onnotice: () => {} });
   await migrate(owner);
+  await applyF2IfOn(owner, dbName); // F-2 coverage run (AA_RUNTIME_F2=on)
   await owner.unsafe(await readFile('db/drafts/dbrole2_grants.PROPOSED.sql', 'utf8'));
   const r = new URL(u);
   r.username = 'aa_runtime';
