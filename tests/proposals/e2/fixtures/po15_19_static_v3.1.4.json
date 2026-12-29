@@ -1,0 +1,218 @@
+{
+  "dejection": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "a state of melancholy depression",
+          "id": "14510117-n",
+          "syn": [],
+          "x": []
+        }
+      ]
+    }
+  ],
+  "member": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": ["nonmember"],
+          "d": "one of the persons who compose a social group (especially individuals who have joined and participate in a group organization)",
+          "id": "10326901-n",
+          "syn": ["fellow member"],
+          "x": ["only members will be admitted", "a member of the faculty"]
+        },
+        {
+          "ant": [],
+          "d": "anything that belongs to a set or class",
+          "id": "13832827-n",
+          "syn": [],
+          "x": ["snakes are members of the class Reptilia", "members of the opposite sex"]
+        },
+        {
+          "ant": [],
+          "d": "an external body part that projects from the body",
+          "id": "05567541-n",
+          "syn": ["extremity", "appendage"],
+          "x": ["it is important to keep the extremities warm"]
+        },
+        {
+          "ant": [],
+          "d": "an organization that is a member of another organization (especially a state that belongs to a group of nations)",
+          "id": "08187585-n",
+          "syn": [],
+          "x": [
+            "the library was a member of the interlibrary loan association",
+            "Canada is a member of the United Nations"
+          ]
+        }
+      ]
+    }
+  ],
+  "piddle": [
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "waste time; spend one's time idly or inefficiently",
+          "id": "02713983-v",
+          "syn": ["wanton", "wanton away", "piddle away", "trifle"],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "eliminate urine",
+          "id": "00071765-v",
+          "syn": ["make", "urinate", "puddle", "micturate", "pee-pee"],
+          "x": ["Again, the cat had made on the expensive rug"]
+        }
+      ]
+    }
+  ],
+  "stool": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "a simple seat without a back or arms",
+          "id": "04334034-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "(forestry) the stump of a tree that has been felled or headed for the production of saplings",
+          "id": "13132459-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "a plumbing fixture for defecation and urination",
+          "id": "04453655-n",
+          "syn": ["toilet", "can", "commode", "crapper", "pot"],
+          "x": []
+        }
+      ]
+    },
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "lure with a stool, as of wild fowl",
+          "id": "00785906-v",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "react to a decoy, of wildfowl",
+          "id": "00720569-v",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "grow shoots in the form of stools or tillers",
+          "id": "00095349-v",
+          "syn": ["tiller"],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "have a bowel movement",
+          "id": "00073791-v",
+          "syn": ["defecate", "shit", "take a shit", "ca-ca", "make"],
+          "x": ["The dog had made in the flower beds"]
+        }
+      ]
+    }
+  ],
+  "water": [
+    {
+      "f": [],
+      "p": "noun",
+      "s": [
+        {
+          "ant": [],
+          "d": "binary compound that occurs at room temperature as a clear colorless odorless tasteless liquid; freezes into ice below 0 degrees centigrade and boils above 100 degrees centigrade; widely used as a solvent",
+          "id": "14869913-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "the part of the earth's surface covered with water (such as a river or lake or ocean)",
+          "id": "09248053-n",
+          "syn": ["body of water"],
+          "x": ["they invaded our territorial waters", "they were sitting by the water's edge"]
+        },
+        {
+          "ant": [],
+          "d": "once thought to be one of four elements composing the universe (Empedocles), associated with the humour phlegm",
+          "id": "14871527-n",
+          "syn": [],
+          "x": []
+        },
+        {
+          "ant": [],
+          "d": "a facility that provides a source of water",
+          "id": "04569944-n",
+          "syn": ["water system", "water supply"],
+          "x": ["the town debated the purification of the water supply", "first you have to cut off the water"]
+        },
+        {
+          "ant": [],
+          "d": "a liquid necessary for the life of most animals and plants",
+          "id": "07951744-n",
+          "syn": [],
+          "x": ["he asked for a drink of water"]
+        }
+      ]
+    },
+    {
+      "f": [],
+      "p": "verb",
+      "s": [
+        {
+          "ant": [],
+          "d": "supply with water, as with channels or ditches or streams",
+          "id": "00228662-v",
+          "syn": ["irrigate"],
+          "x": ["Water the fields"]
+        },
+        {
+          "ant": [],
+          "d": "provide with water",
+          "id": "02362872-v",
+          "syn": [],
+          "x": ["We watered the buffalo"]
+        },
+        {
+          "ant": [],
+          "d": "secrete or form water, as tears or saliva",
+          "id": "00069341-v",
+          "syn": [],
+          "x": ["My mouth watered at the prospect of a good dinner", "His eyes watered"]
+        },
+        {
+          "ant": [],
+          "d": "fill with tears",
+          "id": "00453053-v",
+          "syn": [],
+          "x": ["His eyes were watering"]
+        }
+      ]
+    }
+  ]
+}
