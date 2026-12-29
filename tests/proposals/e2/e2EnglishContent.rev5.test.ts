@@ -28,6 +28,11 @@ const RESTORES_ROLLBACK = readFileSync(
 );
 const MANIFEST = readFileSync(path('E2_MANIFEST_SQL', 'dgsafe_v3.1.1_review_manifest.data.PROPOSED.sql'), 'utf8');
 const V = 'DG-SAFE-v3.1.1';
+const MANIFEST_312 = readFileSync(
+  path('E2_MANIFEST_312_SQL', 'dgsafe_v3.1.2_review_manifest.data.PROPOSED.sql'),
+  'utf8',
+);
+const V312 = 'DG-SAFE-v3.1.2';
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 const STATIC: StaticData = fixture('static_subset.json');
 const QUARANTINE: Quarantine = fixture('quarantine_subset.SERVER_ONLY.json');
@@ -1171,6 +1176,82 @@ describe('E-2 Revision 4 and sense restores, non-superuser owner', () => {
     const bad = await own`SELECT r.id FROM english.sense_restores r LEFT JOIN english.review_manifest m
       ON (m.version, m.lemma, m.synset) = (r.review_version, r.lemma, r.synset) WHERE m.pair_disposition IS DISTINCT FROM 'RESTORE'`;
     expect(bad).toEqual([]);
+  });
+
+  it('E2-L01 PO-04 lifecycle: a lift never re-exposes; only a fresh MFA Super Admin restore does; history kept; block wins again', async () => {
+    const pair = ['stupid', '00441328-a'] as const;
+    const { id: first } = (
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, ${pair[0]}, ${pair[1]}, 'First decision.') AS id`
+    )[0]!;
+    const { id: block } = (await app`SELECT english.block_add(${sa}, ${pair[0]}, ${pair[1]}, 'other') AS id`)[0]!;
+    await app`SELECT english.block_lift(${sa}, ${block}, 'Reviewed.')`;
+    // 1. Lifting the block does not bring the restore back.
+    expect(await app`SELECT * FROM english.active_restores() WHERE lemma = ${pair[0]} AND synset = ${pair[1]}`).toEqual(
+      [],
+    );
+    // 2. Nobody but a signed-in, MFA-verified Super Admin can re-expose it.
+    const parent = await adult('parent');
+    for (const s of [
+      await session(superadmin, { mfa: false }),
+      await session(await adult('admin')),
+      await session(parent),
+    ]) {
+      await expect(
+        app`SELECT english.sense_restore_add(${s}, ${V}, ${pair[0]}, ${pair[1]}, 'r')`,
+      ).rejects.toMatchObject({ code: '42501' });
+    }
+    // 3. A fresh confirmation creates a NEW restore; the first stays, retired by the block (history kept).
+    const { id: second } = (
+      await app`SELECT english.sense_restore_add(${sa}, ${V}, ${pair[0]}, ${pair[1]}, 'Fresh decision after the lift.') AS id`
+    )[0]!;
+    expect(second).not.toBe(first);
+    const rows = await own`SELECT id, retired_by_block, retired_at IS NOT NULL AS retired FROM english.sense_restores
+                           WHERE lemma = ${pair[0]} AND synset = ${pair[1]} ORDER BY added_at, id`;
+    expect(rows).toEqual([
+      { id: first, retired_by_block: block, retired: true },
+      { id: second, retired_by_block: null, retired: false },
+    ]);
+    // 4. The audit trail has every step, in order.
+    const trail = await own`SELECT event_type FROM public.audit_events
+      WHERE details->>'restore_id' IN (${first}, ${second}) OR details->>'block_id' = ${block} OR details->>'id' = ${block}
+      ORDER BY occurred_at, id`;
+    expect(trail.map((r) => r.event_type)).toEqual(
+      expect.arrayContaining([
+        'ENGLISH_SENSE_RESTORED',
+        'ENGLISH_WORD_BLOCKED',
+        'ENGLISH_SENSE_RESTORE_RETIRED',
+        'ENGLISH_BLOCK_LIFTED',
+      ]),
+    );
+    expect(trail.filter((r) => r.event_type === 'ENGLISH_SENSE_RESTORED')).toHaveLength(2);
+    // 5. Block precedence still holds for the new restore.
+    const { id: again } = (await app`SELECT english.block_add(${sa}, ${pair[0]}, NULL, 'other') AS id`)[0]!;
+    expect(
+      (await own`SELECT retired_by_block FROM english.sense_restores WHERE id = ${second}`)[0]!.retired_by_block,
+    ).toBe(again);
+    expect(await app`SELECT * FROM english.active_restores() WHERE lemma = ${pair[0]}`).toEqual([]);
+    await app`SELECT english.block_lift(${sa}, ${again}, 'Reviewed.')`;
+    expect(await app`SELECT * FROM english.active_restores() WHERE lemma = ${pair[0]}`).toEqual([]);
+  });
+
+  it('E2-L02 DG-SAFE v3.1.2 (PO-01, PO-03): prostitute and the recreational drug sense can never be restored', async () => {
+    await own.unsafe(MANIFEST_312);
+    const disp = await own`SELECT lemma, synset, pair_disposition AS d FROM english.review_manifest
+      WHERE version = ${V312} AND (synset = '01203078-v' OR lemma = 'prostitute') ORDER BY 1, 2`;
+    expect(disp).toEqual([
+      { lemma: 'do drugs', synset: '01203078-v', d: 'KEEP_HIDDEN' },
+      { lemma: 'drug', synset: '01203078-v', d: 'KEEP_HIDDEN' },
+      { lemma: 'prostitute', synset: '10505025-n', d: 'KEEP_HIDDEN' },
+    ]);
+    for (const [l, s] of [
+      ['drug', '01203078-v'],
+      ['do drugs', '01203078-v'],
+      ['prostitute', '10505025-n'],
+    ] as const) {
+      await expect(app`SELECT english.sense_restore_add(${sa}, ${V312}, ${l}, ${s}, 'r')`).rejects.toMatchObject({
+        code: expect.stringMatching(/^(42501|22023|23514|P0001)$/),
+      });
+    }
   });
 
   it('E2-T15 rollback is refused, and changes nothing, once content exists', async () => {
