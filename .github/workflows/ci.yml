@@ -148,10 +148,8 @@ jobs:
     # Two grant sets, reported separately: DB-ROLE-1 rev 2, and DB-ROLE-2 (narrowed grants + lock-only triggers),
     # which is the DB-ROLE-2 application-compatibility regression (PO-06).
     name: runtime-role (${{ matrix.grants.name }})
-    # The F-2 run is evidence, not a gate yet: F-2 as drafted changes 14 RD-1 function fingerprints, so the
-    # RD-1 readiness check fails closed in every database it reaches (finding F2-R1, BA response 29 Dec 2026).
-    # It shows red in the job list until F-2 rev 2 regenerates those fingerprints.
-    continue-on-error: ${{ matrix.grants.f2 == 'on' }}
+    # F-2 rev 2 validation branch (PO-25): 0045 is a migration here and the RD-1 fingerprints are regenerated,
+    # so every entry runs with F-2 in force.
     strategy:
       fail-fast: false
       matrix:
@@ -169,12 +167,8 @@ jobs:
             file: db/drafts/dbrole2_3a_grants.PROPOSED.sql
             setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql
             f2: 'off'
-          # F-2 coverage (BA review 29 Dec 2026 §5): the PROPOSED F-2 correction in every database the suite
-          # creates (tests/runtime/harnessDb.ts installF2); each database is listed at the end of the job.
-          - name: DB-ROLE-2 + F-2
-            file: db/drafts/dbrole2_grants.PROPOSED.sql
-            setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql,db/drafts/f2_search_path.PROPOSED.sql
-            f2: 'on'
+          # F-2 rev 2 validation branch: F-2 is migration 0045 here, so every migrated test database has it and
+          # the separate F-2 entry (rev 1 draft through the harness) is no longer needed.
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -216,9 +210,6 @@ jobs:
           docker exec "$PG_CONTAINER" psql -U postgres -Atc "SELECT 'jit=' || current_setting('jit') || ' available=' || pg_jit_available()"
       # Verbose: the job log is the raw per-test report (every test with its result).
       - run: npx vitest run --config vitest.runtime.config.mts --reporter=verbose
-      - name: Databases that had the F-2 correction (F-2 run only)
-        if: always() && matrix.grants.f2 == 'on'
-        run: echo "F-2 applied in $(sort -u /tmp/f2-databases.txt | wc -l) databases" && sort -u /tmp/f2-databases.txt
       - name: Lock-wait evidence (PO-29 / FL-1)
         if: always()
         env:
