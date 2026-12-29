@@ -49,10 +49,9 @@ export async function requestOwnerSetup(
     let accountId = existing?.id;
     if (existing && existing.email !== email) return; // a different owner email was set up earlier
     if (!accountId) {
+      // DB-ROLE-2: only possible while no Super Admin exists (protected function).
       const [row] = await tx<Array<{ id: string }>>`
-        INSERT INTO accounts (role, status, email, display_name, time_zone, created_at, updated_at)
-        VALUES ('superadmin', 'active', ${email}, ${name}, ${input.timeZone ?? 'Asia/Kolkata'}, ${now}, ${now})
-        RETURNING id`;
+        SELECT aa_security.owner_bootstrap(${email}, ${name}, ${input.timeZone ?? 'Asia/Kolkata'}, ${now}) AS id`;
       accountId = row!.id;
     }
     const token = newToken();

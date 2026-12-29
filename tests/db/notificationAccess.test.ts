@@ -16,7 +16,7 @@ import {
 import { acceptLinkRequest, removeTeacher, teacherMaySee } from '@/server/teacherLinks';
 import { answerEnquiry } from '@/server/teacherEnquiries';
 import { setArchived, unshareResource } from '@/server/teacherResources';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 import {
   BASE,
   DAY,
@@ -154,7 +154,15 @@ describe('AC-27 / AC-67: access ended — each of the five causes', () => {
     const f = await family(sql);
     const l = await requestLink(sql, t, f, T0);
     const n = await noteFor(t.id, l);
-    expect(await setAccountActive(sql, owner, f.parent, { active: false, reason: 'Test closure' }, at(2))).toEqual({
+    expect(
+      await setAccountActive(
+        sql,
+        await privilegedActor(sql, owner),
+        f.parent,
+        { active: false, reason: 'Test closure' },
+        at(2),
+      ),
+    ).toEqual({
       ok: true,
     });
     // The deactivated parent's own notifications are not available (they cannot sign in).
@@ -210,7 +218,15 @@ describe('teachers awaiting approval and not approved (AC-46, AC-68)', () => {
     const owner = await createAdult(sql, 'superadmin');
     const id = await awaiting();
     expect(
-      (await decideTeacher(sql, owner, id, { decision: 'changes', note: 'More detail', baseUrl: BASE }, at(1))).ok,
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, owner),
+          id,
+          { decision: 'changes', note: 'More detail', baseUrl: BASE },
+          at(1),
+        )
+      ).ok,
     ).toBe(true);
     // An enquiry event for a teacher who is not approved creates nothing.
     const t = await teacher(sql, T0);
@@ -240,10 +256,24 @@ describe('teachers awaiting approval and not approved (AC-46, AC-68)', () => {
   it('AC-68: not approved — rejection creates no notification; an earlier one is never displayed or opened', async () => {
     const owner = await createAdult(sql, 'superadmin');
     const id = await awaiting();
-    await decideTeacher(sql, owner, id, { decision: 'changes', note: 'More detail', baseUrl: BASE }, at(1));
+    await decideTeacher(
+      sql,
+      await privilegedActor(sql, owner),
+      id,
+      { decision: 'changes', note: 'More detail', baseUrl: BASE },
+      at(1),
+    );
     await sql`UPDATE teacher_profiles SET approval_status = 'submitted', submitted_at = ${at(2)} WHERE account_id = ${id}`;
     expect(
-      (await decideTeacher(sql, owner, id, { decision: 'reject', note: 'Not a fit', baseUrl: BASE }, at(3))).ok,
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, owner),
+          id,
+          { decision: 'reject', note: 'Not a fit', baseUrl: BASE },
+          at(3),
+        )
+      ).ok,
     ).toBe(true);
     const stored = await notesOf(sql, id);
     expect(stored.map((n) => n.type)).toEqual(['teacher_changes_requested']); // kept until retention

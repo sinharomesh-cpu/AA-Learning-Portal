@@ -9,6 +9,7 @@ import {
   decideTeacher,
   resendAdminInvite,
   setAccountActive,
+  type AdminActor,
   type TeacherDecision,
   updateAccount,
   updateAdmin,
@@ -44,14 +45,20 @@ async function actor(): Promise<string> {
   return s.accountId;
 }
 
+/** The same actor with its session token, for the protected database functions (DB-ROLE-2). */
+async function adminActor(): Promise<AdminActor> {
+  const accountId = await actor();
+  const real = await getRealSession();
+  return { accountId, sessionToken: real!.token };
+}
+
 const NOT_ALLOWED: AdminFormState = { error: 'Your account is not allowed to do this.' };
 
 // ------------------------------------------------------------------ Admins (board 66)
 
 export async function createAdminAction(_prev: AdminFormState, fd: FormData): Promise<AdminFormState> {
-  const actorId = await actor();
   const values = { name: str(fd, 'name'), email: str(fd, 'email'), permissions: list(fd, 'permissions') };
-  const r = await createAdmin(db(), actorId, { ...values, baseUrl: await siteBaseUrl() });
+  const r = await createAdmin(db(), await adminActor(), { ...values, baseUrl: await siteBaseUrl() });
   if (r.ok) {
     revalidatePath('/admin/admins');
     return { notice: `Invitation sent to ${values.email.trim()}. They set a password, then a security code.` };
@@ -77,7 +84,7 @@ export async function updateAdminAction(_prev: AdminFormState, fd: FormData): Pr
     const r = await resendAdminInvite(db(), actorId, adminId, await siteBaseUrl());
     return r.ok ? { notice: 'A new set-password link was sent.' } : NOT_ALLOWED;
   }
-  const r = await updateAdmin(db(), actorId, adminId, {
+  const r = await updateAdmin(db(), await adminActor(), adminId, {
     permissions: list(fd, 'permissions'),
     active: str(fd, 'active') === 'yes',
   });
@@ -92,9 +99,8 @@ export async function updateAdminAction(_prev: AdminFormState, fd: FormData): Pr
 // ------------------------------------------------------------------ Accounts (M-27, M-28)
 
 export async function createAccountAction(_prev: AdminFormState, fd: FormData): Promise<AdminFormState> {
-  const actorId = await actor();
   const values = { role: str(fd, 'role'), name: str(fd, 'name'), email: str(fd, 'email') };
-  const r = await createAccount(db(), actorId, { ...values, baseUrl: await siteBaseUrl() });
+  const r = await createAccount(db(), await adminActor(), { ...values, baseUrl: await siteBaseUrl() });
   if (r.ok) redirect(`/admin/accounts/${r.accountId}?created=1`);
   switch (r.reason) {
     case 'denied':
@@ -111,10 +117,9 @@ export async function createAccountAction(_prev: AdminFormState, fd: FormData): 
 }
 
 export async function updateAccountAction(_prev: AdminFormState, fd: FormData): Promise<AdminFormState> {
-  const actorId = await actor();
   const accountId = str(fd, 'accountId');
   const values = { name: str(fd, 'name'), email: str(fd, 'email') };
-  const r = await updateAccount(db(), actorId, accountId, values);
+  const r = await updateAccount(db(), await adminActor(), accountId, values);
   if (r.ok) {
     revalidatePath(`/admin/accounts/${accountId}`);
     return { notice: 'Changes saved and recorded in the audit log.' };
@@ -134,10 +139,9 @@ export async function updateAccountAction(_prev: AdminFormState, fd: FormData): 
 }
 
 export async function setAccountActiveAction(_prev: AdminFormState, fd: FormData): Promise<AdminFormState> {
-  const actorId = await actor();
   const accountId = str(fd, 'accountId');
   const active = str(fd, 'active') === 'yes';
-  const r = await setAccountActive(db(), actorId, accountId, { active, reason: str(fd, 'reason') });
+  const r = await setAccountActive(db(), await adminActor(), accountId, { active, reason: str(fd, 'reason') });
   if (r.ok) {
     revalidatePath(`/admin/accounts/${accountId}`);
     revalidatePath('/admin/accounts');
@@ -151,10 +155,9 @@ export async function setAccountActiveAction(_prev: AdminFormState, fd: FormData
 // ------------------------------------------------------------------ Teacher approvals (M-29)
 
 export async function decideTeacherAction(_prev: AdminFormState, fd: FormData): Promise<AdminFormState> {
-  const actorId = await actor();
   const decision = str(fd, 'decision') as TeacherDecision;
   if (!['approve', 'reject', 'changes'].includes(decision)) return { error: 'Choose a decision.' };
-  const r = await decideTeacher(db(), actorId, str(fd, 'teacherId'), {
+  const r = await decideTeacher(db(), await adminActor(), str(fd, 'teacherId'), {
     decision,
     note: str(fd, 'note'),
     baseUrl: await siteBaseUrl(),

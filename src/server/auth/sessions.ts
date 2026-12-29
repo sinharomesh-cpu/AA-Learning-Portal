@@ -1,12 +1,16 @@
 import 'server-only';
 import type { Db, Sql } from '@/server/db/client';
-import { hashToken, newToken } from './tokens';
+import { newToken } from './tokens';
 
 /**
  * Server-side sessions (G1-08 §3.2, migration 0001 `sessions`). The cookie holds a random
  * token; the database stores only its SHA-256. Sessions can be revoked at once, and a session
  * stops working when the account's credential version changes (password reset) or the account
  * is no longer active.
+ *
+ * DB-ROLE-2 (migration 0042): every read and write of `sessions` goes through the protected
+ * functions in schema `aa_security`, which take the raw cookie token and hash it in the database.
+ * The application never reads `id_hash` and never writes the table directly.
  */
 export const SESSION_COOKIE = 'aa_session';
 
@@ -74,16 +78,12 @@ export async function createSession(
   account: SessionAccount,
   now: Date = new Date(),
 ): Promise<{ token: string; absoluteExpiresAt: Date }> {
-  const policy = policyFor(account.role);
+  policyFor(account.role); // an unknown role is a programming error, as before
   const token = newToken();
-  const absoluteExpiresAt = new Date(now.getTime() + minutes(policy.absoluteMinutes));
-  const idleExpiresAt = new Date(Math.min(now.getTime() + minutes(policy.idleMinutes), absoluteExpiresAt.getTime()));
-  await sql`
-    INSERT INTO sessions (id_hash, account_id, credential_version, created_at, last_seen_at,
-                          idle_expires_at, absolute_expires_at, reauthenticated_at)
-    VALUES (${hashToken(token)}, ${account.id}, ${account.credential_version}, ${now}, ${now},
-            ${idleExpiresAt}, ${absoluteExpiresAt}, ${now})`;
-  return { token, absoluteExpiresAt };
+  // The database copies the account's current credential version and applies the same role policy.
+  const [row] = await sql<Array<{ abs: Date }>>`
+    SELECT aa_security.session_create(${token}, ${account.id}, ${now}) AS abs`;
+  return { token, absoluteExpiresAt: row!.abs };
 }
 
 /**
@@ -97,7 +97,6 @@ export async function loadSession(
   options: LoadSessionOptions = {},
 ): Promise<ActiveSession | null> {
   if (!token || token.length > 200) return null;
-  const idHash = hashToken(token);
   const rows = await sql<
     Array<{
       account_id: string;
@@ -122,15 +121,11 @@ export async function loadSession(
              SELECT g.student_id FROM guardian_links g WHERE g.parent_id = a.id AND g.status = 'active') END AS child_ids,
            sp.grade, sp.subjects,
            CASE WHEN a.role = 'admin' AND a.status = 'active' THEN ap.permissions END AS admin_permissions
-    FROM sessions s JOIN accounts a ON a.id = s.account_id
+    FROM aa_security.session_lookup(${token}, ${now}) s JOIN accounts a ON a.id = s.account_id
     LEFT JOIN student_profiles sp ON sp.account_id = a.id AND a.role = 'student'
     LEFT JOIN admin_permissions ap ON ap.account_id = a.id AND a.role = 'admin'
-    WHERE s.id_hash = ${idHash}
-      AND s.revoked_at IS NULL
-      AND s.idle_expires_at > ${now}
-      AND s.absolute_expires_at > ${now}
-      AND s.credential_version = a.credential_version
-      AND (a.status = 'active' OR (a.status = 'pending_approval' AND a.role = 'teacher'))
+    -- session_lookup applies: not revoked, inside both expiries, current credential version.
+    WHERE (a.status = 'active' OR (a.status = 'pending_approval' AND a.role = 'teacher'))
       -- OC-72 (1): a child's session ends when no parent of theirs has an active account.
       AND (a.role <> 'student' OR EXISTS (
         SELECT 1 FROM guardian_links g JOIN accounts p ON p.id = g.parent_id
@@ -139,11 +134,8 @@ export async function loadSession(
   if (!row) return null;
 
   if (now.getTime() - row.last_seen_at.getTime() >= TOUCH_INTERVAL_MS) {
-    const policy = policyFor(row.role);
-    const idleExpiresAt = new Date(
-      Math.min(now.getTime() + minutes(policy.idleMinutes), row.absolute_expires_at.getTime()),
-    );
-    const touch = sql`UPDATE sessions SET last_seen_at = ${now}, idle_expires_at = ${idleExpiresAt} WHERE id_hash = ${idHash}`;
+    // The database extends the idle expiry by the role's policy, never past the absolute expiry.
+    const touch = sql`SELECT aa_security.session_touch(${token}, ${now})`;
     if (options.keepAlive) {
       // Started now, finished after the response; a failure only means the idle expiry is not extended.
       options.keepAlive(
@@ -172,19 +164,18 @@ export async function loadSession(
 
 /** Signs out one session (the cookie's). */
 export async function revokeSession(sql: Sql, token: string, now: Date = new Date()): Promise<void> {
-  await sql`UPDATE sessions SET revoked_at = ${now} WHERE id_hash = ${hashToken(token)} AND revoked_at IS NULL`;
+  await sql`SELECT aa_security.session_revoke(${token}, ${now})`;
 }
 
 /** Signs an account out everywhere, e.g. after a password reset (G1-08 §3.4 step 6). */
 export async function revokeAllSessions(sql: Db, accountId: string, now: Date = new Date()): Promise<number> {
-  const result =
-    await sql`UPDATE sessions SET revoked_at = ${now} WHERE account_id = ${accountId} AND revoked_at IS NULL`;
-  return result.count;
+  const [row] = await sql<Array<{ n: number }>>`SELECT aa_security.session_revoke_account(${accountId}, ${now}) AS n`;
+  return row!.n;
 }
 
 /** Records a successful password re-entry, for step-up checks (G1-08 §3.4 step 3). */
 export async function markReauthenticated(sql: Sql, token: string, now: Date = new Date()): Promise<void> {
-  await sql`UPDATE sessions SET reauthenticated_at = ${now} WHERE id_hash = ${hashToken(token)} AND revoked_at IS NULL`;
+  await sql`SELECT aa_security.session_reauth(${token}, true, ${now})`;
 }
 
 /** Wrong password entries allowed at a step-up prompt before the session is signed out (§3.4 step 3). */
@@ -195,18 +186,14 @@ export const REAUTH_MAX_FAILURES = 5;
  * try, in which case the session has been revoked.
  */
 export async function recordReauthFailure(sql: Sql, token: string, now: Date = new Date()): Promise<boolean> {
-  const [row] = await sql<Array<{ reauth_failures: number }>>`
-    UPDATE sessions SET reauth_failures = reauth_failures + 1,
-                        revoked_at = CASE WHEN reauth_failures + 1 >= ${REAUTH_MAX_FAILURES} THEN ${now} ELSE revoked_at END
-    WHERE id_hash = ${hashToken(token)} AND revoked_at IS NULL
-    RETURNING reauth_failures`;
-  return !row || row.reauth_failures >= REAUTH_MAX_FAILURES;
+  // The database signs the session out at the fifth wrong entry (REAUTH_MAX_FAILURES).
+  const [row] = await sql<Array<{ n: number | null }>>`SELECT aa_security.session_reauth(${token}, false, ${now}) AS n`;
+  return row?.n == null || row.n >= REAUTH_MAX_FAILURES;
 }
 
 /** Records a correct step-up password and resets the counter. */
 export async function recordReauthSuccess(sql: Sql, token: string, now: Date = new Date()): Promise<void> {
-  await sql`UPDATE sessions SET reauthenticated_at = ${now}, reauth_failures = 0
-            WHERE id_hash = ${hashToken(token)} AND revoked_at IS NULL`;
+  await sql`SELECT aa_security.session_reauth(${token}, true, ${now})`;
 }
 
 /** True when the session confirmed the password within the last `withinMinutes` (default 5). */

@@ -784,6 +784,7 @@ describe('TL-3 0034 applies cleanly to a database at 0033 (review finding 1)', (
         '0039_rd1a_concept_diagrams.sql',
         '0040_rd1a_concept_diagram_limits.sql',
         '0041_rd1_admin_content_oversight.sql',
+        '0042_db_role2_security_functions.sql',
       ]);
       // WF-10: existing rows keep their kind and get no intent; the new rules are validated against them.
       expect(await db`SELECT source, intent FROM lesson_chapters`).toEqual([{ source: 'requested', intent: null }]);

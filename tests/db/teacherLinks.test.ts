@@ -13,7 +13,7 @@ import {
   teacherMaySee,
   updateTeacherLinks,
 } from '@/server/teacherLinks';
-import { createAdult, createChild, testDb, uniq } from './helpers';
+import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /** PR2: parent–teacher linking (boards 57, 58, M-25; OC-36, OC-41, OC-62, OC-72). */
 const sql = testDb();
@@ -132,14 +132,28 @@ describe('adding a teacher (board 58)', () => {
     // OC-75: not approvable until the teacher sends a completed profile.
     const owner = await createAdult(sql, 'superadmin');
     expect(
-      await decideTeacher(sql, owner, teacher!.id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0),
+      await decideTeacher(
+        sql,
+        await privilegedActor(sql, owner),
+        teacher!.id,
+        { decision: 'approve', note: 'Checked', baseUrl: BASE },
+        T0,
+      ),
     ).toEqual({
       ok: false,
       reason: 'not_ready',
     });
     await sendProfile(teacher!.id, ['maths']);
     expect(
-      (await decideTeacher(sql, owner, teacher!.id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0)).ok,
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, owner),
+          teacher!.id,
+          { decision: 'approve', note: 'Checked', baseUrl: BASE },
+          T0,
+        )
+      ).ok,
     ).toBe(true);
     // Reading A (OC-101): approval sends the request to the teacher; nothing starts by itself.
     expect(await teacherMaySee(sql, teacher!.id, kiran, 'maths')).toBe(false);
@@ -169,7 +183,13 @@ describe('adding a teacher (board 58)', () => {
     );
     const [teacher] = await sql<{ id: string }[]>`SELECT id FROM accounts WHERE email = ${address}`;
     const owner = await createAdult(sql, 'superadmin');
-    await decideTeacher(sql, owner, teacher!.id, { decision: 'reject', note: 'Could not verify', baseUrl: BASE }, T0);
+    await decideTeacher(
+      sql,
+      await privilegedActor(sql, owner),
+      teacher!.id,
+      { decision: 'reject', note: 'Could not verify', baseUrl: BASE },
+      T0,
+    );
     expect(await teacherMaySee(sql, teacher!.id, kiran)).toBe(false);
     expect((await listMyTeachers(sql, parent))[0]).toMatchObject({ state: 'not_approved' });
     const [parentRow] = await sql<{ email: string }[]>`SELECT email FROM accounts WHERE id = ${parent}`;
@@ -457,7 +477,13 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
 
     await sendProfile(teacher!.id, ['maths', 'science']);
     const owner = await createAdult(sql, 'superadmin');
-    await decideTeacher(sql, owner, teacher!.id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0);
+    await decideTeacher(
+      sql,
+      await privilegedActor(sql, owner),
+      teacher!.id,
+      { decision: 'approve', note: 'Checked', baseUrl: BASE },
+      T0,
+    );
     expect(await teacherMaySee(sql, teacher!.id, kiran, 'maths')).toBe(false);
     const [request] = await listLinkRequests(sql, teacher!.id, T0);
     expect(request?.subjects).toEqual(['maths']);
@@ -485,7 +511,13 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     const [teacher] = await sql<{ id: string }[]>`SELECT id FROM accounts WHERE email = ${address}`;
     await sendProfile(teacher!.id, ['hindi']);
     const owner = await createAdult(sql, 'superadmin');
-    await decideTeacher(sql, owner, teacher!.id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0);
+    await decideTeacher(
+      sql,
+      await privilegedActor(sql, owner),
+      teacher!.id,
+      { decision: 'approve', note: 'Checked', baseUrl: BASE },
+      T0,
+    );
     expect(await teacherMaySee(sql, teacher!.id, kiran)).toBe(false);
     expect(await listMyTeachers(sql, parent)).toEqual([]);
     const [parentRow] = await sql<{ email: string }[]>`SELECT email FROM accounts WHERE id = ${parent}`;

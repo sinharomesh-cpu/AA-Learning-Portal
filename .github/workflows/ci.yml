@@ -145,6 +145,19 @@ jobs:
     # DB-ROLE (proposal, test only): the whole database suite again, with every application
     # statement running as aa_runtime under the PROPOSED grants (tests/runtime/routedPostgres.ts).
     # Reported separately from the ordinary db job; it never changes any real database.
+    # Two grant sets, reported separately: DB-ROLE-1 rev 2, and DB-ROLE-2 (narrowed grants + lock-only triggers),
+    # which is the DB-ROLE-2 application-compatibility regression (PO-06).
+    name: runtime-role (${{ matrix.grants.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        grants:
+          - name: DB-ROLE-1 rev 2
+            file: db/drafts/dbrole1_grants.PROPOSED.rev2.sql
+            setup: ''
+          - name: DB-ROLE-2
+            file: db/drafts/dbrole2_grants.PROPOSED.sql
+            setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -161,7 +174,8 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
-      AA_RUNTIME_GRANTS: db/drafts/dbrole1_grants.PROPOSED.rev2.sql
+      AA_RUNTIME_GRANTS: ${{ matrix.grants.file }}
+      AA_RUNTIME_SETUP_SQL: ${{ matrix.grants.setup }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

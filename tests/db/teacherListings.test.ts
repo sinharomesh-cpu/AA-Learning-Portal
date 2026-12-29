@@ -13,7 +13,7 @@ import {
 } from '@/server/teacherListings';
 import { saveTeacherProfile } from '@/server/teacherProfile';
 import { saveUsualTimes } from '@/server/teacherUsualTimes';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /** PR-D2: "Looking for students" listings (board D5; OC-77, OC-79 C, OC-80, OC-85). */
 const sql = testDb();
@@ -317,7 +317,7 @@ describe('an approved change that removes subjects narrows the listing (L-5)', (
     const owner = await createAdult(sql, 'superadmin');
     const made = await createAdmin(
       sql,
-      owner,
+      await privilegedActor(sql, owner),
       { name: 'Approver', email: `approver-${uniq()}@example.com`, permissions: ['teacher_approvals'], baseUrl: BASE },
       T0,
     );

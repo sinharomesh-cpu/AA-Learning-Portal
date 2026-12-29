@@ -16,7 +16,7 @@ import {
   verifiedPublicIds,
   verifiedTeacherIds,
 } from '@/server/teacherVerification';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /** CR-15 §5.1 "AA Pro Verified" (owner decision OC-106 (2); FR-045). Synthetic people only. */
 const sql = testDb();
@@ -352,7 +352,7 @@ describe('only the Super Admin', () => {
   it('Admins (even with every permission) and teachers are refused, in the app and in the database', async () => {
     const id = await teacher();
     await requestVerification(sql, id, T0);
-    const made = await createAdmin(sql, owner, {
+    const made = await createAdmin(sql, await privilegedActor(sql, owner), {
       name: 'Vf Admin',
       email: `vfadmin-${uniq()}@example.com`,
       permissions: ['accounts', 'teacher_approvals', 'audit_log'],

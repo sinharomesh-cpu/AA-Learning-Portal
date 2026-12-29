@@ -151,10 +151,9 @@ export async function signUp(sql: Sql, input: SignUpInput, now: Date = new Date(
       });
       return { existed: true as const, accountId: existing.id };
     }
+    // DB-ROLE-2: the account row is written by the protected function (parent or teacher only).
     const [account] = await tx<Array<{ id: string }>>`
-      INSERT INTO accounts (role, status, email, display_name, password_hash, time_zone, created_at, updated_at)
-      VALUES (${input.role}, 'pending_email', ${email}, ${name}, ${passwordHash}, ${input.timeZone}, ${now}, ${now})
-      RETURNING id`;
+      SELECT aa_security.account_register(${input.role}, ${email}, ${name}, ${passwordHash}, ${input.timeZone}, ${now}) AS id`;
     const accountId = account!.id;
     await tx`INSERT INTO consents (account_id, kind, version, accepted_at)
              VALUES (${accountId}, 'privacy_and_terms', ${PRIVACY_VERSION}, ${now})`;
@@ -198,13 +197,9 @@ export async function confirmEmail(sql: Sql, token: string, now: Date = new Date
   return sql.begin(async (tx) => {
     const accountId = await consumeToken(tx, token, 'email_verify', now);
     if (!accountId) return { ok: false as const, reason: 'used' as const };
-    const [row] = await tx<Array<{ role: AdultRole }>>`
-      UPDATE accounts
-      SET email_verified_at = ${now},
-          status = CASE WHEN role = 'teacher' THEN 'pending_approval' ELSE 'active' END
-      WHERE id = ${accountId} AND status = 'pending_email'
-      RETURNING role`;
-    if (!row) return { ok: false as const, reason: 'used' as const };
+    const [row] = await tx<Array<{ role: AdultRole | null }>>`
+      SELECT aa_security.account_confirm_email(${accountId}, ${now}) AS role`;
+    if (!row?.role) return { ok: false as const, reason: 'used' as const };
     await writeAudit(tx, { type: 'EMAIL_CONFIRMED', outcome: 'success', subjectId: accountId }, now);
     return { ok: true as const, accountId, role: row.role };
   });
@@ -383,10 +378,9 @@ export async function setPasswordWithToken(
   const result = await sql.begin(async (tx) => {
     const accountId = await consumeToken(tx, input.token, input.purpose, now);
     if (!accountId) return null;
+    await tx`SELECT aa_security.account_set_password(${accountId}, ${passwordHash}, true, ${now})`;
     const [row] = await tx<Array<{ email: string; display_name: string }>>`
-      UPDATE accounts SET password_hash = ${passwordHash}, credential_version = credential_version + 1,
-             email_verified_at = COALESCE(email_verified_at, ${now})
-      WHERE id = ${accountId} RETURNING email, display_name`;
+      SELECT email, display_name FROM accounts WHERE id = ${accountId}`;
     await revokeAllSessions(tx, accountId, now);
     // Other unused reset links for this account stop working too.
     await tx`UPDATE one_time_tokens SET used_at = ${now}
@@ -437,7 +431,7 @@ export async function changePassword(
   if (problem) return { ok: false, reason: 'password', problem };
   const passwordHash = await hashPassword(input.newPassword);
   await sql.begin(async (tx) => {
-    await tx`UPDATE accounts SET password_hash = ${passwordHash}, credential_version = credential_version + 1 WHERE id = ${input.accountId}`;
+    await tx`SELECT aa_security.account_set_password(${input.accountId}, ${passwordHash}, false, ${now})`;
     await revokeAllSessions(tx, input.accountId, now);
     await queueEmail(tx, {
       to: account!.email,

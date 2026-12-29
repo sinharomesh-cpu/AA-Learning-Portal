@@ -25,8 +25,8 @@ export default async function AdminVerifyPage() {
   >`SELECT email FROM accounts WHERE id = ${real.session.accountId}`;
   const enrolment = enrolled
     ? null
-    : ((await pendingEnrolment(sql, { id: real.session.accountId, email: account!.email })) ??
-      (await startEnrolment(sql, { id: real.session.accountId, email: account!.email })));
+    : ((await pendingEnrolment(sql, { id: real.session.accountId, email: account!.email, sessionToken: real.token })) ??
+      (await startEnrolment(sql, { id: real.session.accountId, email: account!.email, sessionToken: real.token })));
   return (
     <main className="mx-auto flex max-w-[600px] flex-col gap-6 px-4 py-10">
       <Wordmark size={28} />

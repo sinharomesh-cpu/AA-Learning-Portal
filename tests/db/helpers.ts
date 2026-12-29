@@ -68,3 +68,22 @@ export async function migrationsBefore(prefix: string): Promise<string> {
   for (const f of await readdir(src)) if (f < prefix) await copyFile(join(src, f), join(dir, f));
   return dir;
 }
+
+/**
+ * DB-ROLE-2 tier P actor for tests: a session for the account that has passed the security-code step,
+ * created on the fixture side (test set-up), valid for any test date. Returns what the protected
+ * functions need: the account and the raw session token.
+ */
+export async function privilegedActor(
+  sql: Sql,
+  accountId: string,
+): Promise<{ accountId: string; sessionToken: string }> {
+  const sessionToken = randomBytes(32).toString('base64url');
+  await sql`
+    INSERT INTO sessions (id_hash, account_id, credential_version, created_at, last_seen_at, idle_expires_at,
+                          absolute_expires_at, reauthenticated_at, mfa_verified_at)
+    SELECT sha256(convert_to(${sessionToken}, 'UTF8')), a.id, a.credential_version, '2000-01-01', '2000-01-01',
+           '2100-01-01', '2100-01-01', '2000-01-01', '2000-01-01'
+    FROM accounts a WHERE a.id = ${accountId}`;
+  return { accountId, sessionToken };
+}

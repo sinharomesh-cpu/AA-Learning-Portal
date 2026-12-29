@@ -23,7 +23,7 @@ import {
 } from '@/server/proposals';
 import { CLOSE_NOW_WAIT_MS, closeLessonsWithoutLink } from '@/server/lessons';
 import { removeTeacher } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * TL-3 application layer (stage 3, authorised 29 Oct 2026, 20:33 IST) on the throw-away database
@@ -487,7 +487,7 @@ describe('TL-3 server: withdraw, expiry, link ends (D-TLS-2, D-TLS-5, D-TLS-13)'
     const f = await family();
     const id = await proposed(f, at(0));
     const owner = await createAdult(sql, 'superadmin');
-    await setAccountActive(sql, owner, f.t, { active: false, reason: 'Test: deactivated' });
+    await setAccountActive(sql, await privilegedActor(sql, owner), f.t, { active: false, reason: 'Test: deactivated' });
     await lessonMaintenance(sql);
     expect(await row(id)).toMatchObject({ status: 'declined', close_reason: 'teacher_deactivated' });
   });

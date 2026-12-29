@@ -11,7 +11,7 @@ import {
 import { createSession, loadSession } from '@/server/auth/sessions';
 import { createChild, recordChildConsents, signInChild } from '@/server/children';
 import { getTeacherProfile, saveTeacherProfile, type TeacherProfileInput } from '@/server/teacherProfile';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /** PR1: teacher profile (M-20, M-22), approval gating (OC-38, OC-71), re-review (OC-73), OC-72. */
 const sql = testDb();
@@ -65,7 +65,7 @@ async function approver(permissions = ['teacher_approvals']) {
   const owner = await createAdult(sql, 'superadmin');
   const r = await createAdmin(
     sql,
-    owner,
+    await privilegedActor(sql, owner),
     { name: 'Approver', email: `approver-${uniq()}@example.com`, permissions, baseUrl: BASE },
     T0,
   );
@@ -185,7 +185,15 @@ describe('approval gating (OC-38, OC-71)', () => {
     const listed = (await listPendingTeachers(sql, adminId))?.find((t) => t.id === id);
     expect(listed).toMatchObject({ canApprove: false, canRequestChanges: false, approvalStatus: 'draft' });
     for (const decision of ['approve', 'changes'] as const) {
-      expect(await decideTeacher(sql, adminId, id, { decision, note: 'Looks fine', baseUrl: BASE }, T0)).toEqual({
+      expect(
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, adminId),
+          id,
+          { decision, note: 'Looks fine', baseUrl: BASE },
+          T0,
+        ),
+      ).toEqual({
         ok: false,
         reason: 'not_ready',
       });
@@ -196,19 +204,43 @@ describe('approval gating (OC-38, OC-71)', () => {
       canRequestChanges: true,
     });
     expect(
-      (await decideTeacher(sql, adminId, id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0)).ok,
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, adminId),
+          id,
+          { decision: 'approve', note: 'Checked', baseUrl: BASE },
+          T0,
+        )
+      ).ok,
     ).toBe(true);
 
     const other = await teacher();
-    expect((await decideTeacher(sql, adminId, other, { decision: 'reject', note: 'Spam', baseUrl: BASE }, T0)).ok).toBe(
-      true,
-    );
+    expect(
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, adminId),
+          other,
+          { decision: 'reject', note: 'Spam', baseUrl: BASE },
+          T0,
+        )
+      ).ok,
+    ).toBe(true);
   });
 
   it('an admin-created teacher also needs to send first', async () => {
     const adminId = await approver();
     const id = await teacher('admin_created');
-    expect(await decideTeacher(sql, adminId, id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0)).toEqual({
+    expect(
+      await decideTeacher(
+        sql,
+        await privilegedActor(sql, adminId),
+        id,
+        { decision: 'approve', note: 'Checked', baseUrl: BASE },
+        T0,
+      ),
+    ).toEqual({
       ok: false,
       reason: 'not_ready',
     });
@@ -221,17 +253,41 @@ describe('approval gating (OC-38, OC-71)', () => {
       canApprove: false,
       canRequestChanges: false,
     });
-    expect(await decideTeacher(sql, adminId, id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0)).toEqual({
+    expect(
+      await decideTeacher(
+        sql,
+        await privilegedActor(sql, adminId),
+        id,
+        { decision: 'approve', note: 'Checked', baseUrl: BASE },
+        T0,
+      ),
+    ).toEqual({
       ok: false,
       reason: 'not_ready',
     });
     await saveTeacherProfile(sql, id, profile(), 'submit', T0);
-    expect(await decideTeacher(sql, adminId, id, { decision: 'changes', note: 'More', baseUrl: BASE }, T0)).toEqual({
+    expect(
+      await decideTeacher(
+        sql,
+        await privilegedActor(sql, adminId),
+        id,
+        { decision: 'changes', note: 'More', baseUrl: BASE },
+        T0,
+      ),
+    ).toEqual({
       ok: false,
       reason: 'not_ready',
     });
     expect(
-      (await decideTeacher(sql, adminId, id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0)).ok,
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, adminId),
+          id,
+          { decision: 'approve', note: 'Checked', baseUrl: BASE },
+          T0,
+        )
+      ).ok,
     ).toBe(true);
   });
 });
@@ -384,7 +440,15 @@ describe('OC-72: children of a deactivated parent', () => {
     const session = await createSession(sql, { id: childId, role: 'student', credential_version: 1 }, now);
     expect(await loadSession(sql, session.token, now)).not.toBeNull();
 
-    expect(await setAccountActive(sql, owner, parentId, { active: false, reason: 'Test of OC-72' }, now)).toEqual({
+    expect(
+      await setAccountActive(
+        sql,
+        await privilegedActor(sql, owner),
+        parentId,
+        { active: false, reason: 'Test of OC-72' },
+        now,
+      ),
+    ).toEqual({
       ok: true,
     });
     expect(await loadSession(sql, session.token, now)).toBeNull();
@@ -396,7 +460,9 @@ describe('OC-72: children of a deactivated parent', () => {
     });
     expect(await auditTypes(childId)).toContain('CHILD_LOGIN_FAILED');
 
-    expect(await setAccountActive(sql, owner, parentId, { active: true, reason: '' }, now)).toEqual({ ok: true });
+    expect(
+      await setAccountActive(sql, await privilegedActor(sql, owner), parentId, { active: true, reason: '' }, now),
+    ).toEqual({ ok: true });
     expect(await signInChild(sql, { username, password: CHILD_PHRASE, ip: ip() }, now)).toMatchObject({ ok: true });
   });
 
@@ -415,7 +481,13 @@ describe('OC-72: children of a deactivated parent', () => {
     await sql`INSERT INTO guardian_links (parent_id, student_id) VALUES (${second}, ${childId})`;
     const now = new Date();
     const session = await createSession(sql, { id: childId, role: 'student', credential_version: 1 }, now);
-    await setAccountActive(sql, owner, parentId, { active: false, reason: 'Test of OC-72' }, now);
+    await setAccountActive(
+      sql,
+      await privilegedActor(sql, owner),
+      parentId,
+      { active: false, reason: 'Test of OC-72' },
+      now,
+    );
     expect(await loadSession(sql, session.token, now)).not.toBeNull();
     expect(await signInChild(sql, { username, password: CHILD_PHRASE, ip: ip() }, now)).toMatchObject({ ok: true });
   });

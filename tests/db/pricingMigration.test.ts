@@ -10,7 +10,7 @@ import {
 import { getTeacherOffers, packageNeedsDetails, savePackage, setPricingV2 } from '@/server/pricingModel';
 import { type ListingInput, previewListing, saveListing } from '@/server/teacherListings';
 import { saveUsualTimes } from '@/server/teacherUsualTimes';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * CR-15 step A5 (FR-044; P-9, R-1): converting the earlier prices. Dry run first, apply only by the
@@ -145,11 +145,11 @@ describe('CR-15 A5: converting the earlier prices (P-9)', () => {
     const t = await teacher([HOURLY, MONTHLY8]);
     await applyPricingMigration(sql, admin, T0);
     expect(await packageNeedsDetails(sql, t.teacherId)).toBe(false);
-    expect(await setPricingV2(sql, admin, true, T0)).toEqual({ ok: true });
+    expect(await setPricingV2(sql, await privilegedActor(sql, admin), true, T0)).toEqual({ ok: true });
     try {
       expect(await packageNeedsDetails(sql, t.teacherId)).toBe(true);
     } finally {
-      await setPricingV2(sql, admin, false, T0);
+      await setPricingV2(sql, await privilegedActor(sql, admin), false, T0);
     }
   });
 

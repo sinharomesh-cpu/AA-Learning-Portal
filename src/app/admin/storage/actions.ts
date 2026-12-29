@@ -27,7 +27,7 @@ export async function saveStorageSettingsAction(_prev: StorageFormState, fd: For
     const v = fd.get(key);
     if (typeof v === 'string') input[key] = v;
   }
-  const r = await updateStorageSettings(db(), real.session.accountId, input);
+  const r = await updateStorageSettings(db(), { accountId: real.session.accountId, sessionToken: real.token }, input);
   if (!r.ok) return { error: ERRORS[r.reason] };
   revalidatePath('/admin/storage');
   revalidatePath('/admin');

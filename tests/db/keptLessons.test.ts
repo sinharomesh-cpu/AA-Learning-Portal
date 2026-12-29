@@ -15,7 +15,7 @@ import { noteLessonReminders } from '@/server/lessonReminders';
 import { allowMeetingLinks, joinTarget, setMeetingLink, stopMeetingLinks } from '@/server/meetingLinks';
 import { loadViewer, mayStillSee, type StoredNotification } from '@/server/notifications/access';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, migrationsBefore, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, migrationsBefore, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * OC-53 Option A (owner, 25 Oct 2026, 00:05 IST) and migration 0031 (M3, draft): when a parent
@@ -179,7 +179,12 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
     await lessonMaintenance(sql);
     expect((await row(soon)).status).toBe('confirmed');
     const owner = await createAdult(sql, 'superadmin');
-    expect(await setAccountActive(sql, owner, f.t, { active: false, reason: 'Test deactivation' })).toEqual({
+    expect(
+      await setAccountActive(sql, await privilegedActor(sql, owner), f.t, {
+        active: false,
+        reason: 'Test deactivation',
+      }),
+    ).toEqual({
       ok: true,
     });
     expect(await row(soon)).toMatchObject({ status: 'cancelled', close_reason: 'teacher_deactivated' });
@@ -515,6 +520,7 @@ describe('M3 (0031) rollback, on a throw-away database (order: M3, then M2, then
         '0039_rd1a_concept_diagrams.sql',
         '0040_rd1a_concept_diagram_limits.sql',
         '0041_rd1_admin_content_oversight.sql',
+        '0042_db_role2_security_functions.sql',
       ]);
     } finally {
       await a.end();

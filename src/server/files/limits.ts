@@ -2,6 +2,7 @@ import 'server-only';
 import { writeAudit } from '@/server/auth/audit';
 import type { Db, Sql } from '@/server/db/client';
 import { MB } from '@/lib/storage';
+import type { AdminActor } from '@/server/admin';
 
 /**
  * Storage safety limits (OC-96). Temporary, technical limits for development and testing, not
@@ -59,10 +60,11 @@ export type SettingsProblem = 'not_allowed' | 'invalid' | 'warn_not_below_stop';
 /** Only the Super Admin (the owner) changes the limits; every change is in the audit trail. */
 export async function updateStorageSettings(
   sql: Sql,
-  actorId: string,
+  actorIn: AdminActor,
   input: Partial<Record<SettingKey, unknown>>,
   now: Date = new Date(),
 ): Promise<{ ok: true; settings: StorageSettings } | { ok: false; reason: SettingsProblem }> {
+  const actorId = actorIn.accountId;
   const [actor] = await sql<Array<{ ok: boolean }>>`
     SELECT (role = 'superadmin' AND status = 'active') AS ok FROM accounts WHERE id = ${actorId}`;
   if (!actor?.ok) return { ok: false, reason: 'not_allowed' };
@@ -84,10 +86,8 @@ export async function updateStorageSettings(
     }
     const changed = SETTING_KEYS.filter((k) => merged[k] !== current[k]);
     for (const key of changed) {
-      await tx`INSERT INTO platform_settings (key, value, updated_by, updated_at)
-               VALUES (${key}, ${merged[key]}, ${actorId}, ${now})
-               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by,
-                                               updated_at = EXCLUDED.updated_at`;
+      // DB-ROLE-2: Super Admin with a verified session; allowlisted key and range checked again.
+      await tx`SELECT aa_security.superadmin_set_setting(${actorIn.sessionToken}, ${key}, ${merged[key]}, ${now})`;
       await writeAudit(
         tx,
         {

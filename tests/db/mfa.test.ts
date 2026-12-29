@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setPasswordWithToken, signInWithEmail } from '@/server/auth/accounts';
 import {
   confirmEnrolment,
-  decryptSecret,
+  base32,
   mfaRecent,
   mfaState,
   recoveryCodesLeft,
@@ -57,7 +57,7 @@ async function ownerWithPassword() {
 
 async function enrolled() {
   const owner = await ownerWithPassword();
-  const enrolment = await startEnrolment(sql, { id: owner.accountId, email: OWNER }, T0);
+  const enrolment = await startEnrolment(sql, { id: owner.accountId, email: OWNER, sessionToken: owner.token }, T0);
   const r = await confirmEnrolment(
     sql,
     { accountId: owner.accountId, sessionToken: owner.token, code: await codeAt(enrolment!.secret, T0) },
@@ -104,14 +104,16 @@ describe('owner set-up (OC-50)', () => {
 describe('authenticator app (M-26)', () => {
   it('stores the secret encrypted and confirms enrolment with a code', async () => {
     const owner = await ownerWithPassword();
-    const enrolment = await startEnrolment(sql, { id: owner.accountId, email: OWNER }, T0);
+    const enrolment = await startEnrolment(sql, { id: owner.accountId, email: OWNER, sessionToken: owner.token }, T0);
     expect(enrolment?.uri).toMatch(/^otpauth:\/\/totp\/AA%20Pro:owner%40example\.com\?/);
     expect(enrolment?.qrSvg).toContain('<svg');
     const [row] = await sql<
       Array<{ secret_enc: Buffer }>
     >`SELECT secret_enc FROM mfa_factors WHERE account_id = ${owner.accountId}`;
     expect(row!.secret_enc.toString('latin1')).not.toContain(enrolment!.secret);
-    expect(decryptSecret(row!.secret_enc)).toBe(enrolment!.secret);
+    // DB-ROLE-2: sealed in the database with an owner-only key; only the database can open it (fixture check).
+    const [opened] = await sql<Array<{ b: Buffer }>>`SELECT aa_security.unseal(${row!.secret_enc}) AS b`;
+    expect(base32(opened!.b)).toBe(enrolment!.secret);
 
     const wrong = await confirmEnrolment(
       sql,
@@ -131,7 +133,7 @@ describe('authenticator app (M-26)', () => {
     }
     expect((await mfaState(sql, owner.accountId)).enrolled).toBe(true);
     expect((await loadSession(sql, owner.token, at(1)))?.mfaVerifiedAt).not.toBeNull();
-    expect(await startEnrolment(sql, { id: owner.accountId, email: OWNER }, T0)).toBeNull();
+    expect(await startEnrolment(sql, { id: owner.accountId, email: OWNER, sessionToken: owner.token }, T0)).toBeNull();
   });
 
   it('accepts a fresh code, refuses the same code twice and allows 30 seconds of clock drift', async () => {
@@ -191,8 +193,8 @@ describe('recovery codes (OC-50)', () => {
   });
 
   it('a new set cancels the old one; only hashes are stored', async () => {
-    const { accountId, codes } = await enrolled();
-    const fresh = await replaceRecoveryCodes(sql, accountId, at(60));
+    const { accountId, codes, token } = await enrolled();
+    const fresh = await replaceRecoveryCodes(sql, { accountId, sessionToken: token }, at(60));
     const s = await createSession(sql, { id: accountId, role: 'superadmin', credential_version: 2 }, at(61));
     expect((await redeemRecoveryCode(sql, { accountId, sessionToken: s.token, code: codes[1]! }, at(61))).ok).toBe(
       false,
@@ -206,7 +208,7 @@ describe('recovery codes (OC-50)', () => {
 
   it('resetting the authenticator asks every session to set up again', async () => {
     const { accountId, token } = await enrolled();
-    await resetAuthenticator(sql, accountId, at(60));
+    await resetAuthenticator(sql, { accountId, sessionToken: token }, at(60));
     expect((await mfaState(sql, accountId)).enrolled).toBe(false);
     expect((await loadSession(sql, token, at(61)))?.mfaVerifiedAt).toBeNull();
   });

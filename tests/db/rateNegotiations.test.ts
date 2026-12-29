@@ -19,7 +19,7 @@ import {
 } from '@/server/rateNegotiations';
 import { type ListingInput, previewListing, saveListing } from '@/server/teacherListings';
 import { teacherMaySee } from '@/server/teacherLinks';
-import { createAdult, createChild, testDb, uniq } from './helpers';
+import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * CR-13 (FR-040; OC-98, OC-99, OC-100, OC-101): teacher rate negotiation.
@@ -448,15 +448,21 @@ describe('T-RN-8 (AC-9): limits', () => {
   it('5 active and 10 new a calendar day in the parent’s time zone; the Super Admin changes them', async () => {
     const owner = await createAdult(sql, 'superadmin');
     const parentOnly = await createAdult(sql, 'parent');
-    expect(await updateRateLimits(sql, parentOnly, { activePerParent: 9, newPerDay: 9 }, T0)).toEqual({
+    expect(
+      await updateRateLimits(sql, await privilegedActor(sql, parentOnly), { activePerParent: 9, newPerDay: 9 }, T0),
+    ).toEqual({
       ok: false,
       reason: 'not_allowed',
     });
-    expect(await updateRateLimits(sql, owner, { activePerParent: 0, newPerDay: 9 }, T0)).toEqual({
+    expect(
+      await updateRateLimits(sql, await privilegedActor(sql, owner), { activePerParent: 0, newPerDay: 9 }, T0),
+    ).toEqual({
       ok: false,
       reason: 'invalid',
     });
-    expect(await updateRateLimits(sql, owner, { activePerParent: 2, newPerDay: 3 }, T0)).toMatchObject({ ok: true });
+    expect(
+      await updateRateLimits(sql, await privilegedActor(sql, owner), { activePerParent: 2, newPerDay: 3 }, T0),
+    ).toMatchObject({ ok: true });
     try {
       const teachers = await Promise.all([1, 2, 3, 4].map(() => teacherWithListing()));
       const f = await family();
@@ -490,7 +496,7 @@ describe('T-RN-8 (AC-9): limits', () => {
         await sql`SELECT 1 FROM audit_events WHERE event_type = 'RATE_LIMITS_CHANGED' AND actor_id = ${owner}`;
       expect(audit.length).toBeGreaterThan(0);
     } finally {
-      await updateRateLimits(sql, owner, { activePerParent: 5, newPerDay: 10 }, T0);
+      await updateRateLimits(sql, await privilegedActor(sql, owner), { activePerParent: 5, newPerDay: 10 }, T0);
     }
   });
 });
