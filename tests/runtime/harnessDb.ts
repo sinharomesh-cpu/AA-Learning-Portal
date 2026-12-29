@@ -48,12 +48,18 @@ export async function installHarness(adminUrl: string, dbName: string): Promise<
       BEGIN
         IF current_setting('harness_rt.busy', true) = 'on' THEN RETURN; END IF;
         PERFORM set_config('harness_rt.busy', 'on', true);
-        FOR c IN SELECT object_identity AS o FROM pg_event_trigger_ddl_commands()
-                 WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE SEQUENCE', 'CREATE VIEW')
+        FOR c IN SELECT DISTINCT object_identity AS o, command_tag AS tag FROM pg_event_trigger_ddl_commands()
+                 WHERE command_tag IN ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO', 'CREATE SEQUENCE', 'CREATE VIEW', 'ALTER TABLE')
                    AND schema_name = 'public' LOOP
           EXECUTE format('REVOKE ALL ON %s FROM aa_runtime', c.o);
-          FOR g IN SELECT stmt FROM harness_rt.grants WHERE obj = c.o ORDER BY n LOOP EXECUTE g.stmt; END LOOP;
-          IF NOT EXISTS (SELECT 1 FROM harness_rt.grants WHERE obj = c.o) THEN
+          -- A column grant naming a column a later migration adds is applied when that ALTER TABLE runs.
+          FOR g IN SELECT stmt FROM harness_rt.grants WHERE obj = c.o ORDER BY n LOOP
+            BEGIN EXECUTE g.stmt; EXCEPTION WHEN undefined_column THEN NULL; END;
+          END LOOP;
+          IF c.tag = 'ALTER TABLE' AND (c.o LIKE 'public.test\\_%' OR c.o LIKE 'public.zz\\_%' OR c.o IN ('public.gate_demo_lessons', 'public.tl')) THEN
+            EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %s TO aa_runtime', c.o);
+          END IF;
+          IF c.tag <> 'ALTER TABLE' AND NOT EXISTS (SELECT 1 FROM harness_rt.grants WHERE obj = c.o) THEN
             INSERT INTO harness_rt.unknown_objects (obj) VALUES (c.o);
             RAISE LOG 'harness_rt: object not in the grants file: %', c.o;
             -- H-2: objects the TESTS create for themselves (fault injection, gate demos), by name.
