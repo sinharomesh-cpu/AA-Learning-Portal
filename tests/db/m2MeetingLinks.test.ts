@@ -406,6 +406,7 @@ describe('M2 draft: two builds migrating at the same moment', () => {
         '0042_db_role2_security_functions.sql',
         '0043_r3_admin_enrolment_window.sql',
         '0044_dbrole3_stage_a_identity.sql',
+        '0045_f2_search_path.sql',
       ]);
       const rows = await a`SELECT name FROM schema_migrations WHERE name = '0030_meeting_links.sql'`;
       expect(rows).toHaveLength(1);

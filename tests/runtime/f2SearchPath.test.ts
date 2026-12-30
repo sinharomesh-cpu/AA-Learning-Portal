@@ -8,7 +8,7 @@ import { migrate } from '../../scripts/db-migrate.mjs';
 /**
  * F-2 (E-2 Rev 5 review): temporary-table shadowing of the tables that trigger functions read.
  * Own throw-away database; the attack runs on a real aa_runtime login with the DB-ROLE-1 rev 2 grants.
- * F2-01 shows the risk on the schema as it is today; F2-02..05 show the PROPOSED correction closes it.
+ * F2-01 shows the risk with 0045 rolled back; F2-02..05 show F-2 rev 2 (migration 0045, validation only) closes it.
  */
 const require = createRequire(import.meta.url);
 const pg = require(require.resolve('postgres')) as typeof import('postgres');
@@ -89,16 +89,28 @@ afterAll(async () => {
   await admin?.end();
 });
 
-describe('F-2 temporary-table shadowing (sequential)', () => {
-  it('F2-01 TODAY: a temporary guardian_links table defeats the guardian check (the risk)', async () => {
+const FORWARD = 'db/migrations/0045_f2_search_path.sql';
+const ROLLBACK = 'db/drafts/0045_f2_search_path_rollback.PROPOSED.sql';
+const KEPT = 7; // the inlined table-free SQL functions that 0045 deliberately leaves without a fixed path
+let checksum = '';
+const reapply = async () => {
+  await owner.begin(async (tx) => tx.unsafe(await readFile(FORWARD, 'utf8')));
+  await owner`INSERT INTO schema_migrations (name, checksum) VALUES ('0045_f2_search_path.sql', ${checksum})`;
+};
+
+describe('F-2 temporary-table shadowing (sequential; rev 2 = migration 0045, validation only)', () => {
+  it('F2-01 WITHOUT F-2 (0045 rolled back): a temporary guardian_links table defeats the guardian check', async () => {
+    [{ checksum }] = await owner<[{ checksum: string }]>`
+      SELECT checksum FROM schema_migrations WHERE name = '0045_f2_search_path.sql'`;
+    await owner.begin(async (tx) => tx.unsafe(await readFile(ROLLBACK, 'utf8')));
     expect(await attempt(ids.parent!, false)).toBe('INSERTED'); // control: the real guardian may ask
     expect(await attempt(ids.stranger!, false)).toBe('23514'); // a stranger is refused...
     expect(await attempt(ids.stranger!, true)).toBe('INSERTED'); // ...unless the table is shadowed
-    expect(await unfixed()).toBeGreaterThan(50);
+    expect(await unfixed()).toBe(84);
   });
 
-  it('F2-02 with the correction, aa_runtime cannot create a temporary table at all', async () => {
-    await owner.unsafe(await readFile('db/drafts/f2_search_path.PROPOSED.sql', 'utf8'));
+  it('F2-02 with 0045, aa_runtime cannot create a temporary table at all', async () => {
+    await reapply();
     expect(await attempt(ids.stranger!, true)).toBe('42501');
     expect(await attempt(ids.parent!, false)).toBe('INSERTED'); // the legitimate request still works
   });
@@ -112,8 +124,8 @@ describe('F-2 temporary-table shadowing (sequential)', () => {
     }
   });
 
-  it('F2-04 every non-extension SQL / PL/pgSQL function in public has a fixed search_path', async () => {
-    expect(await unfixed()).toBe(0);
+  it('F2-04 every public SQL / PL/pgSQL function except the 7 kept ones has the standard fixed search_path', async () => {
+    expect(await unfixed()).toBe(KEPT);
     const [{ bad }] = await owner<[{ bad: number }]>`
       SELECT count(*)::int AS bad FROM pg_proc p
       WHERE p.pronamespace = 'public'::regnamespace AND p.proconfig IS NOT NULL
@@ -122,14 +134,11 @@ describe('F-2 temporary-table shadowing (sequential)', () => {
     expect(bad).toBe(0); // pg_catalog first, pg_temp last, everywhere
   });
 
-  it('F2-05 the rollback restores the previous state, and the correction is idempotent', async () => {
-    const before = await unfixed();
-    await owner.unsafe(await readFile('db/drafts/f2_search_path_rollback.PROPOSED.sql', 'utf8'));
-    expect(await unfixed()).toBeGreaterThan(50);
+  it('F2-05 rollback and re-apply return to the same state, and the risk stays closed', async () => {
+    await owner.begin(async (tx) => tx.unsafe(await readFile(ROLLBACK, 'utf8')));
     expect(await attempt(ids.stranger!, true)).toBe('INSERTED'); // the risk is back after a rollback
-    await owner.unsafe(await readFile('db/drafts/f2_search_path.PROPOSED.sql', 'utf8'));
-    await owner.unsafe(await readFile('db/drafts/f2_search_path.PROPOSED.sql', 'utf8'));
-    expect(await unfixed()).toBe(before);
+    await reapply();
+    expect(await unfixed()).toBe(KEPT);
     expect(await attempt(ids.stranger!, true)).toBe('42501');
   });
 });
