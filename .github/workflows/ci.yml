@@ -164,6 +164,11 @@ jobs:
             file: db/drafts/dbrole2_grants.PROPOSED.sql
             setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql
             f2: 'off'
+          # DB-ROLE-3 Stage A (PO-23, TEST preparation): DB-ROLE-2 grants with the Stage A column restrictions.
+          - name: DB-ROLE-2 + Stage A
+            file: db/drafts/dbrole2_3a_grants.PROPOSED.sql
+            setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql
+            f2: 'off'
           # F-2 coverage (BA review 29 Dec 2026 §5): the PROPOSED F-2 correction in every database the suite
           # creates (tests/runtime/harnessDb.ts installF2); each database is listed at the end of the job.
           - name: DB-ROLE-2 + F-2

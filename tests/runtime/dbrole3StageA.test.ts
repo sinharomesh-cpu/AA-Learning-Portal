@@ -77,8 +77,9 @@ beforeAll(async () => {
   owner = pg(u.toString(), { max: 2, onnotice: () => {} });
   await migrate(owner);
   await applyF2IfOn(owner, dbName); // F-2 coverage run (AA_RUNTIME_F2=on)
-  await owner.unsafe(await readFile('db/drafts/dbrole3_stageA_triggers.PROPOSED.sql', 'utf8'));
-  await owner.unsafe(await readFile('db/drafts/dbrole3_stageA_grants.PROPOSED.sql', 'utf8'));
+  // PO-23: the identity triggers are now migration 0044 (provisional number, applied by migrate() above); the
+  // runtime grants are DB-ROLE-2 with the Stage A column restrictions.
+  await owner.unsafe(await readFile('db/drafts/dbrole2_3a_grants.PROPOSED.sql', 'utf8'));
   await owner`INSERT INTO accounts (role, status, email, display_name) VALUES ('superadmin', 'active', 'owner@example.com', 'O')`;
   const r = new URL(u);
   r.username = 'aa_runtime';
@@ -146,6 +147,24 @@ describe('DB-ROLE-3 Stage A negative: identity of an authorisation relationship 
     }
   });
 
+  it('N3-05 (0044) the meeting-link permission identity is fixed even for the owner; granted_by only clears', async () => {
+    const f = await family();
+    const other = await family();
+    const t = await teacher();
+    await link(t, f);
+    const [{ id }] = await owner<[{ id: string }]>`
+      INSERT INTO meeting_link_permissions (teacher_id, student_id, granted_by) VALUES (${t}, ${f.child}, ${f.parent}) RETURNING id`;
+    for (const set of [
+      `student_id = '${other.child}'`,
+      `granted_by = '${other.parent}'`,
+      "granted_at = now() - interval '1 day'",
+    ]) {
+      expect(await code(owner.unsafe(`UPDATE meeting_link_permissions SET ${set} WHERE id = $1`, [id])), set).toBe(
+        '23514',
+      );
+    }
+  });
+
   it('N3-04 sign-in throttle: unchanged in Stage A (documented residual B-5)', async () => {
     expect(await code(rt`SELECT count(*) FROM sign_in_throttle`)).toBe('ok');
     expect(await code(rt`DELETE FROM sign_in_throttle WHERE kind = 'ip'`)).toBe('ok'); // B-5: still possible; Stage B
@@ -194,5 +213,59 @@ describe('DB-ROLE-3: gaps Stage A does not close (stay visible until Stage B)', 
         rt`INSERT INTO meeting_link_permissions (teacher_id, student_id, granted_by) VALUES (${t}, ${f.child}, ${f.parent})`,
       ),
     ).toBe('ok');
+  });
+});
+
+describe('DB-ROLE-3 Stage A migration 0044 (PO-23 preparation)', () => {
+  it('P3-02 deleting the granting parent still works (ON DELETE SET NULL passes the identity trigger)', async () => {
+    const f = await family();
+    const t = await teacher();
+    await link(t, f);
+    const [{ id }] = await owner<[{ id: string }]>`
+      INSERT INTO meeting_link_permissions (teacher_id, student_id, granted_by) VALUES (${t}, ${f.child}, ${f.parent}) RETURNING id`;
+    const [{ id: other }] = await owner<[{ id: string }]>`
+      INSERT INTO accounts (role, status, email, display_name) VALUES ('parent', 'active', ${`g-${uniq()}@example.com`}, 'G') RETURNING id`;
+    await owner`UPDATE meeting_link_permissions SET granted_by = NULL WHERE id = ${id}`; // clearing is allowed
+    expect(await code(owner`UPDATE meeting_link_permissions SET granted_by = ${other} WHERE id = ${id}`)).toBe('23514');
+    expect(await code(owner`DELETE FROM accounts WHERE id = ${other}`)).toBe('ok');
+  });
+
+  it('P3-03 the three identity triggers are installed by the migration; the rollback removes them and re-applying restores them', async () => {
+    const triggers = () =>
+      owner<
+        { t: string }[]
+      >`SELECT tgname AS t FROM pg_trigger WHERE tgname LIKE '%identity_fixed' AND NOT tgisinternal ORDER BY 1`;
+    const all = [
+      { t: 'meeting_link_permissions_identity_fixed' },
+      { t: 'resource_shares_identity_fixed' },
+      { t: 'teacher_student_links_identity_fixed' },
+    ];
+    expect(await triggers()).toEqual(all);
+    await owner.unsafe(await readFile('db/drafts/0044_dbrole3_stageA_rollback.PROPOSED.sql', 'utf8'));
+    expect(await triggers()).toEqual([]);
+    await migrate(owner);
+    expect(await triggers()).toEqual(all);
+  });
+
+  it('P3-04 the column grants: the runtime may update exactly the columns the application updates', async () => {
+    const rows = await owner<{ t: string; c: string }[]>`
+      SELECT table_name AS t, column_name AS c FROM information_schema.column_privileges
+      WHERE grantee = 'aa_runtime' AND privilege_type = 'UPDATE'
+        AND table_name IN ('teacher_student_links', 'meeting_link_permissions', 'resource_shares') ORDER BY 1, 2`;
+    expect(rows).toEqual([
+      ...['withdrawn_by', 'withdrawn_how'].map((c) => ({ t: 'meeting_link_permissions', c })),
+      { t: 'resource_shares', c: 'unshared_at' },
+      ...[
+        'answered_at',
+        'decline_note',
+        'decline_reason',
+        'ended_as',
+        'expires_at',
+        'removed_at',
+        'requested_at',
+        'status',
+        'subjects',
+      ].map((c) => ({ t: 'teacher_student_links', c })),
+    ]);
   });
 });

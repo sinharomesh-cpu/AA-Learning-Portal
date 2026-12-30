@@ -325,6 +325,15 @@ describe('M2 draft: rollback', () => {
     await linkNote('link_accepted');
     const lessonsBefore = (await sql`SELECT count(*)::int AS n FROM lessons`)[0]!.n;
 
+    // 0044 (DB-ROLE-3 Stage A, provisional) adds an identity trigger on meeting_link_permissions, so it is reverted
+    // first, like M3 (0031), and applied again afterwards.
+    const [rec44] = await sql<Array<{ checksum: string }>>`
+      SELECT checksum FROM schema_migrations WHERE name = '0044_dbrole3_stage_a_identity.sql'`;
+    const revert44 = await readFile(
+      new URL('../../db/drafts/0044_dbrole3_stageA_rollback.PROPOSED.sql', import.meta.url),
+      'utf8',
+    );
+    await sql.begin((tx) => tx.unsafe(revert44));
     // M3 (0031) depends on M2's tables, so it is reverted first (and applied again afterwards).
     const revertM3 = await readFile(new URL('../../db/rollback/0031_revert_kept_lessons.sql', import.meta.url), 'utf8');
     await sql.begin((tx) => tx.unsafe(revertM3));
@@ -353,6 +362,13 @@ describe('M2 draft: rollback', () => {
     await sql.begin((tx) => tx.unsafe(forward));
     const forwardM3 = await readFile(new URL('../../db/migrations/0031_kept_lessons.sql', import.meta.url), 'utf8');
     await sql.begin((tx) => tx.unsafe(forwardM3));
+    const forward44 = await readFile(
+      new URL('../../db/migrations/0044_dbrole3_stage_a_identity.sql', import.meta.url),
+      'utf8',
+    );
+    await sql.begin((tx) => tx.unsafe(forward44));
+    // The 0044 rollback removes its schema_migrations row; put the same record back after re-applying it.
+    await sql`INSERT INTO schema_migrations (name, checksum) VALUES ('0044_dbrole3_stage_a_identity.sql', ${rec44!.checksum})`;
     expect(
       await sql`SELECT 1 FROM information_schema.tables WHERE table_name IN ('lesson_meeting_links', 'meeting_link_permissions')`,
     ).toHaveLength(2);
@@ -389,6 +405,7 @@ describe('M2 draft: two builds migrating at the same moment', () => {
         '0041_rd1_admin_content_oversight.sql',
         '0042_db_role2_security_functions.sql',
         '0043_r3_admin_enrolment_window.sql',
+        '0044_dbrole3_stage_a_identity.sql',
       ]);
       const rows = await a`SELECT name FROM schema_migrations WHERE name = '0030_meeting_links.sql'`;
       expect(rows).toHaveLength(1);
