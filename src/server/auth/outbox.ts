@@ -45,7 +45,9 @@ export type EmailTemplate =
   | 'listing_expiry_reminder'
   | 'enquiry_received'
   | 'enquiry_accepted'
-  | 'enquiry_declined';
+  | 'enquiry_declined'
+  // PO-30: queued inside aa_security.superadmin_replace_lost_factor (same transaction as the replacement).
+  | 'admin_security_code_replaced';
 
 export interface QueuedEmail {
   to: string;

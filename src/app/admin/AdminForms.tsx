@@ -206,6 +206,9 @@ export function AdminRowForm({
             Send a new set-password link
           </Button>
         ) : null}
+        {!admin.invited && admin.enrolled === true && admin.status === 'active' ? (
+          <ReplaceLostFactor pending={pending} />
+        ) : null}
         {!admin.invited && admin.enrolled === false && admin.status === 'active' ? (
           // R-3 (PO-22): only for an Admin with no confirmed authenticator.
           <Button type="submit" name="op" value="reopen" variant="secondary" inactive={pending}>
@@ -217,6 +220,54 @@ export function AdminRowForm({
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * PO-30: only when an Admin has lost both the authenticator app and every recovery code. Hidden behind a toggle;
+ * the server checks every control (the Super Admin's own fresh code, the identity check, the reason, the limit).
+ */
+function ReplaceLostFactor({ pending }: { pending: boolean }) {
+  const [show, setShow] = useState(false);
+  const id = useId();
+  if (!show) {
+    return (
+      <Button variant="secondary" onClick={() => setShow(true)}>
+        Lost authenticator and recovery codes…
+      </Button>
+    );
+  }
+  return (
+    <fieldset
+      className="m-0 flex w-full flex-col gap-3 rounded-lg border border-outline-variant p-4"
+      data-testid="replace-factor"
+    >
+      <legend className="px-1 text-sm font-bold">Replace a lost authenticator</legend>
+      <p className="m-0 text-sm leading-5">
+        Only if they have lost their phone app <strong>and</strong> every recovery code. Check who they are first, in a
+        way that does not use this account&apos;s email: a video call, in person, or a call back on a number you already
+        have. They will be signed out everywhere and emailed.
+      </p>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={`${id}-m`} className="text-sm font-bold leading-5">
+          How you checked who they are
+        </label>
+        <select id={`${id}-m`} name="method" className={cx(INPUT, 'w-full')} defaultValue="">
+          <option value="" disabled>
+            Choose one
+          </option>
+          <option value="video_call">Video call</option>
+          <option value="in_person">In person</option>
+          <option value="callback_known_number">Call back on a number already on record</option>
+        </select>
+      </div>
+      <TextField label="Reference (for example a ticket number)" name="reference" />
+      <TextArea label="Reason" name="reason" hint="At least 20 characters. It is kept in the audit log." />
+      <TextField label="Your current security code" name="code" inputMode="numeric" autoComplete="one-time-code" />
+      <Button type="submit" name="op" value="replace_factor" inactive={pending} className="self-start">
+        Remove their authenticator
+      </Button>
+    </fieldset>
   );
 }
 

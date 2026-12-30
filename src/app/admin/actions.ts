@@ -8,6 +8,7 @@ import {
   decideProfileChange,
   decideTeacher,
   reopenAdminEnrolment,
+  replaceLostAdminFactor,
   resendAdminInvite,
   setAccountActive,
   type AdminActor,
@@ -84,6 +85,31 @@ export async function updateAdminAction(_prev: AdminFormState, fd: FormData): Pr
   if (str(fd, 'op') === 'resend') {
     const r = await resendAdminInvite(db(), actorId, adminId, await siteBaseUrl());
     return r.ok ? { notice: 'A new set-password link was sent.' } : NOT_ALLOWED;
+  }
+  if (str(fd, 'op') === 'replace_factor') {
+    const r = await replaceLostAdminFactor(db(), await adminActor(), adminId, {
+      code: str(fd, 'code'),
+      method: str(fd, 'method'),
+      reference: str(fd, 'reference'),
+      reason: str(fd, 'reason'),
+    });
+    if (r.ok) {
+      revalidatePath('/admin/admins');
+      return {
+        notice:
+          'The authenticator was removed. They were signed out, their old recovery codes ended and they were emailed. They have 24 hours to set up a new one.',
+      };
+    }
+    if (!('reason' in r) || r.reason === 'not_eligible') return NOT_ALLOWED;
+    const msg: Record<string, string> = {
+      code_wrong: 'Your security code was not right. Enter the current code from your own app.',
+      verification_missing:
+        'Record how you checked who they are (video call, in person or a call back) and a reference.',
+      reason_missing: 'Give a reason of at least 20 characters.',
+      replaced_recently: 'This admin had an authenticator replaced in the last 7 days. It cannot be done again yet.',
+      no_confirmed_factor: 'This admin has no authenticator set up. Use "Open security-code set-up again" instead.',
+    };
+    return { error: msg[r.reason] ?? NOT_ALLOWED.error };
   }
   if (str(fd, 'op') === 'reopen') {
     const r = await reopenAdminEnrolment(db(), await adminActor(), adminId);
