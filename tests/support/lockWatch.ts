@@ -42,6 +42,11 @@ export async function snapshot(file: string, test: string, startedAt: number) {
     FROM pg_locks l
     WHERE NOT l.granted
        OR l.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_locks w WHERE NOT w.granted)`;
+  // FL-1: the planner's view of the tables most changed since their last ANALYZE (stale statistics).
+  const stats = await db`
+    SELECT relname, n_live_tup::int AS live, n_mod_since_analyze::int AS changed_since_analyze,
+           (last_analyze IS NOT NULL OR last_autoanalyze IS NOT NULL) AS analyzed
+    FROM pg_stat_user_tables ORDER BY n_mod_since_analyze DESC LIMIT 12`;
   const waiting = activity.filter((r) => (r.blocked_by as number[]).length > 0).length;
   const entry = {
     at: new Date().toISOString(),
@@ -51,6 +56,7 @@ export async function snapshot(file: string, test: string, startedAt: number) {
     waiting,
     activity,
     locks,
+    stats,
   };
   mkdirSync(path.dirname(lockWatch.out), { recursive: true });
   appendFileSync(lockWatch.out, `${JSON.stringify(entry)}\n`);

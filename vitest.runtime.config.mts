@@ -28,7 +28,11 @@ export default defineConfig({
     include: ['tests/runtime/**/*.test.ts', 'tests/db/**/*.test.ts'],
     globalSetup: ['./tests/runtime/global-setup.ts'],
     // PO-29 / FL-1: lock watch as in vitest.db.config.mts.
-    setupFiles: ['./tests/runtime/count-setup.ts', './tests/support/lockWatch.ts'],
+    setupFiles: [
+      './tests/runtime/count-setup.ts',
+      './tests/support/lockWatch.ts',
+      './tests/support/analyzeBetweenFiles.ts',
+    ],
     fileParallelism: false,
     testTimeout: 20_000,
     hookTimeout: 60_000,
