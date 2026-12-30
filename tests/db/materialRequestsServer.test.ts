@@ -118,7 +118,13 @@ const notes = (entity: string) =>
     SELECT recipient_id, kind, type, title, body, href FROM notifications WHERE entity_type = 'material_request'
       AND entity_id = ${entity} ORDER BY recipient_id, type`;
 const lessonRow = async (id: string) => (await sql`SELECT l::text AS r FROM lessons l WHERE l.id = ${id}`)[0]!.r;
-const outbox = async () => (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM email_outbox`)[0]!.n;
+// PO-29 (T-ORDER): count only email to this family and its teacher, never other tests' rows.
+const outbox = async (f: Fam) =>
+  (
+    await sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM email_outbox o JOIN accounts a ON a.email = o.to_address
+      WHERE a.id IN (${f.parent}, ${f.parent2}, ${f.t})`
+  )[0]!.n;
 
 // ---------------------------------------------------------------------------------------------
 describe('TL-2 server: the teacher asks (requestMaterial)', () => {
@@ -126,7 +132,7 @@ describe('TL-2 server: the teacher asks (requestMaterial)', () => {
     const f = await family();
     const b = await book(f.parent, f.child);
     const l = await lesson(f, [b.chapters[0]!]);
-    const emails = await outbox();
+    const emails = await outbox(f);
     const before = await lessonRow(l);
     const id = await ask(f, l, { position: '1', description: undefined, note: 'Bring it please' });
     const n = await notes(id);
@@ -138,7 +144,7 @@ describe('TL-2 server: the teacher asks (requestMaterial)', () => {
       expect(`${x.title} ${x.body}`).not.toContain('Bring it please');
       expect(`${x.title} ${x.body}`.toLowerCase()).not.toMatch(/email|whatsapp|sent to your phone/);
     }
-    expect(await outbox()).toBe(emails);
+    expect(await outbox(f)).toBe(emails);
     expect(await lessonRow(l)).toBe(before);
     // A repeated notice for the same event is never duplicated.
     expect(await notes(id)).toHaveLength(2);

@@ -83,6 +83,9 @@ const GOOD: PackageInput = {
 describe('CR-15 switch (reading 1)', () => {
   it('is off by default and only the Super Admin changes it, audited', async () => {
     expect(await isPricingV2(sql)).toBe(false);
+    // PO-29 (T-ORDER): there is one Super Admin per database, shared by every test; count only this test's events.
+    const [mark] = await sql<Array<{ last: string }>>`SELECT COALESCE(max(id), 0)::text AS last FROM audit_events`;
+    const last = mark!.last;
     const t = await teacher();
     expect(await setPricingV2(sql, t, true, T0)).toEqual({ ok: false, reason: 'not_allowed' });
     const admin = await createAdult(sql, 'superadmin');
@@ -91,7 +94,8 @@ describe('CR-15 switch (reading 1)', () => {
     expect(await setPricingV2(sql, admin, false, T0)).toEqual({ ok: true });
     expect(await isPricingV2(sql)).toBe(false);
     const [a] = await sql<Array<{ n: number }>>`
-      SELECT count(*)::int AS n FROM audit_events WHERE event_type = 'PRICING_MODEL_SWITCHED' AND actor_id = ${admin}`;
+      SELECT count(*)::int AS n FROM audit_events
+      WHERE event_type = 'PRICING_MODEL_SWITCHED' AND actor_id = ${admin} AND id > ${last}::bigint`;
     expect(a!.n).toBe(2);
   });
 
