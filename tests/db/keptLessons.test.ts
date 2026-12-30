@@ -521,6 +521,7 @@ describe('M3 (0031) rollback, on a throw-away database (order: M3, then M2, then
         '0040_rd1a_concept_diagram_limits.sql',
         '0041_rd1_admin_content_oversight.sql',
         '0042_db_role2_security_functions.sql',
+        '0043_r3_admin_enrolment_window.sql',
       ]);
     } finally {
       await a.end();

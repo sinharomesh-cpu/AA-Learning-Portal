@@ -145,13 +145,30 @@ export async function pendingEnrolment(
   return row?.secret ? enrolmentFor(account.email, row.secret) : null;
 }
 
-export type CodeResult = { ok: true } | { ok: false; reason: 'wrong_code' } | { ok: false; reason: 'signed_out' };
+export type CodeResult =
+  | { ok: true }
+  | { ok: false; reason: 'wrong_code' }
+  | { ok: false; reason: 'signed_out' }
+  | { ok: false; reason: 'window_closed' };
+
+/**
+ * R-3 (PO-22): whether this session may set up an authenticator now. 'open', or why not: 'enrolled',
+ * 'no_window', 'used', 'expired', 'not_fresh' (sign in with the password again), 'signed_out'.
+ */
+export type EnrolState =
+  'open' | 'enrolled' | 'no_window' | 'used' | 'expired' | 'not_fresh' | 'signed_out' | 'not_required';
+export async function enrolmentState(sql: Db, sessionToken: string, now: Date = new Date()): Promise<EnrolState> {
+  const [row] = await sql<Array<{ s: EnrolState }>>`SELECT aa_security.mfa_enrol_state(${sessionToken}, ${now}) AS s`;
+  return row!.s;
+}
 
 type CodeFailure = Exclude<CodeResult, { ok: true }>;
 
 /** Maps a wrong code; the database has counted and audited it (and signed the session out at the limit). */
 function failure(outcome: string): CodeFailure {
-  return outcome === 'signed_out' ? { ok: false, reason: 'signed_out' } : { ok: false, reason: 'wrong_code' };
+  if (outcome === 'signed_out') return { ok: false, reason: 'signed_out' };
+  if (outcome === 'window_closed') return { ok: false, reason: 'window_closed' };
+  return { ok: false, reason: 'wrong_code' };
 }
 
 async function check(sql: Db, token: string, code: string, enrolment: boolean, now: Date): Promise<string> {

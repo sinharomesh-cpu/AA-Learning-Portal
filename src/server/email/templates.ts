@@ -194,6 +194,16 @@ const MESSAGES: Record<EmailTemplate, (p: P) => Message> = {
       `If you did not expect this, tell the ${brand.productName} team.`,
     ],
   }),
+  admin_security_code_replaced: (p) => ({
+    subject: `Your ${brand.productName} security code was reset by the Super Admin`,
+    lines: [
+      hi(p.name),
+      'The Super Admin removed the authenticator app from your admin account, after checking who you are.',
+      'All your sessions were signed out and your old recovery codes no longer work.',
+      'Sign in with your password within the next 24 hours and set up your authenticator app again.',
+      `If you did not ask for this, tell the ${brand.productName} team straight away.`,
+    ],
+  }),
   teacher_approved: (p) => ({
     subject: `Your ${brand.productName} teacher account is approved`,
     lines: [hi(p.name), 'Your teacher account has been approved. You can now sign in.'],

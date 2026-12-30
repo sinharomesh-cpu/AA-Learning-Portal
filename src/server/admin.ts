@@ -3,6 +3,7 @@ import 'server-only';
 import { looksLikeEmail, maskEmail, normaliseEmail } from './auth/accounts';
 import { writeAudit } from './auth/audit';
 import { queueEmail } from './auth/outbox';
+import { sendQueuedEmailsAfterResponse } from './email/schedule';
 import { profileChangeDecision, teacherDecision } from './notifications/events';
 import { revokeAllSessions } from './auth/sessions';
 import { issueSetPassword } from './auth/setPasswordLink';
@@ -93,6 +94,8 @@ export interface AdminRow {
   email: string;
   status: string;
   invited: boolean;
+  /** Has a confirmed authenticator (R-3: only an Admin without one can have set-up reopened). */
+  enrolled: boolean;
   permissions: AdminPermission[];
 }
 
@@ -105,9 +108,12 @@ export async function listAdmins(sql: Db, actorId: string): Promise<AdminRow[] |
       email: string;
       status: string;
       invited: boolean;
+      enrolled: boolean;
       permissions: AdminPermission[] | null;
     }>
-  >`SELECT a.id, a.display_name AS name, a.email, a.status, a.password_hash IS NULL AS invited, p.permissions
+  >`SELECT a.id, a.display_name AS name, a.email, a.status, a.password_hash IS NULL AS invited,
+           EXISTS (SELECT 1 FROM mfa_factors f WHERE f.account_id = a.id AND f.confirmed_at IS NOT NULL) AS enrolled,
+           p.permissions
     FROM accounts a LEFT JOIN admin_permissions p ON p.account_id = a.id
     WHERE a.role = 'admin' ORDER BY a.created_at, a.id`;
   return rows.map((r) => ({ ...r, permissions: r.permissions ?? [] }));
@@ -169,6 +175,64 @@ export async function updateAdmin(
 }
 
 /** Sends a fresh set-password link to an Admin who has not set a password yet. */
+/**
+ * R-3 (PO-22): the Super Admin, with a security code, reopens an Admin's 24-hour security-code set-up. The
+ * database revokes the Admin's sessions, removes any unconfirmed secret and writes MFA_ENROL_WINDOW_OPENED. An
+ * Admin who already has a confirmed authenticator is refused (it is never replaced this way).
+ */
+export async function reopenAdminEnrolment(
+  sql: Sql,
+  actor: AdminActor,
+  adminId: string,
+  now: Date = new Date(),
+): Promise<{ ok: true } | Denied> {
+  if (!(await mayAct(sql, actor.accountId, 'superadmin'))) return DENIED;
+  try {
+    await sql`SELECT aa_security.superadmin_reopen_enrolment(${actor.sessionToken}, ${adminId}, ${now})`;
+    return { ok: true };
+  } catch (e) {
+    if ((e as { code?: string }).code === '42501') return DENIED;
+    throw e;
+  }
+}
+
+export type ReplaceFactorRefusal =
+  | 'not_eligible'
+  | 'no_confirmed_factor'
+  | 'verification_missing'
+  | 'reason_missing'
+  | 'replaced_recently'
+  | 'code_wrong';
+export const VERIFICATION_METHODS = ['video_call', 'in_person', 'callback_known_number'] as const;
+
+/**
+ * PO-30: the Super Admin replaces the security-code factor of an Admin who has lost both the authenticator and
+ * every recovery code. All controls are enforced in aa_security.superadmin_replace_lost_factor (step-up code,
+ * out-of-band verification record, reason, audit, session revocation, email notice, 7-day limit).
+ */
+export async function replaceLostAdminFactor(
+  sql: Sql,
+  actor: AdminActor,
+  adminId: string,
+  input: { code: string; method: string; reference: string; reason: string },
+  now: Date = new Date(),
+): Promise<{ ok: true } | Denied | { ok: false; reason: ReplaceFactorRefusal }> {
+  if (!(await mayAct(sql, actor.accountId, 'superadmin'))) return DENIED;
+  try {
+    const [row] = await sql<{ r: string }[]>`
+      SELECT aa_security.superadmin_replace_lost_factor(${actor.sessionToken}, ${adminId}, ${input.code},
+        ${input.method}, ${input.reference}, ${input.reason}, ${now}) AS r`;
+    if (row!.r === 'ok') {
+      sendQueuedEmailsAfterResponse();
+      return { ok: true };
+    }
+    return { ok: false, reason: row!.r as ReplaceFactorRefusal };
+  } catch (e) {
+    if ((e as { code?: string }).code === '42501') return DENIED;
+    throw e;
+  }
+}
+
 export async function resendAdminInvite(
   sql: Sql,
   actorId: string,

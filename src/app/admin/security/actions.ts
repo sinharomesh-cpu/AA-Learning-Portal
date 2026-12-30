@@ -42,6 +42,8 @@ async function signedOut(): Promise<never> {
   redirect('/sign-in?signedOut=mfa');
 }
 
+const SETUP_CLOSED =
+  'Your security-code set-up is not open right now. Sign out, sign in again with your password, or ask the Super Admin to open it again.';
 const WRONG_CODE = "That code didn't work. Check the 6-digit code in your app and try again.";
 
 export async function confirmEnrolmentAction(_prev: SecurityState, fd: FormData): Promise<SecurityState> {
@@ -49,6 +51,7 @@ export async function confirmEnrolmentAction(_prev: SecurityState, fd: FormData)
   const r = await confirmEnrolment(db(), { accountId: session.accountId, sessionToken: token, code: str(fd, 'code') });
   if (r.ok) return { recoveryCodes: r.recoveryCodes };
   if (r.reason === 'signed_out') return signedOut();
+  if (r.reason === 'window_closed') return { error: SETUP_CLOSED };
   return { error: WRONG_CODE };
 }
 
