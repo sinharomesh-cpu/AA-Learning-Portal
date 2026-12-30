@@ -31,6 +31,7 @@ export async function snapshot(file: string, test: string, startedAt: number) {
   const activity = await db`
     SELECT a.pid, a.datname AS db, a.state, a.wait_event_type, a.wait_event, pg_blocking_pids(a.pid) AS blocked_by,
            round(extract(epoch FROM clock_timestamp() - a.xact_start) * 1000)::int AS xact_ms,
+           round(extract(epoch FROM clock_timestamp() - a.query_start) * 1000)::int AS query_ms,
            left(regexp_replace(a.query, '\\s+', ' ', 'g'), 200) AS query
     FROM pg_stat_activity a
     WHERE a.backend_type = 'client backend' AND a.pid <> pg_backend_pid() AND a.datname IS NOT NULL

@@ -120,7 +120,12 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           docker exec "$PG_CONTAINER" psql -U postgres -qc "ALTER SYSTEM SET log_lock_waits = on" \
-            -c "ALTER SYSTEM SET deadlock_timeout = '1s'" -c "SELECT pg_reload_conf()"
+            -c "ALTER SYSTEM SET deadlock_timeout = '1s'" -c "LOAD 'auto_explain'" \
+            -c "ALTER SYSTEM SET session_preload_libraries = 'auto_explain'" \
+            -c "ALTER SYSTEM SET auto_explain.log_min_duration = '2s'" \
+            -c "ALTER SYSTEM SET auto_explain.log_analyze = on" -c "ALTER SYSTEM SET auto_explain.log_timing = off" \
+            -c "ALTER SYSTEM SET auto_explain.log_nested_statements = on" -c "SELECT pg_reload_conf()"
+          docker exec "$PG_CONTAINER" psql -U postgres -Atc "SELECT 'jit=' || current_setting('jit') || ' available=' || pg_jit_available()"
       - name: Migrations apply to an empty database
         run: npm run db:migrate && npm run db:migrate
       - run: npm run test:db
@@ -133,6 +138,8 @@ jobs:
           cat test-results/lock-waits.jsonl 2>/dev/null || true
           echo "PostgreSQL lock-wait log lines:"
           docker logs "$PG_CONTAINER" 2>&1 | grep -E "still waiting for|acquired .* after|deadlock detected" || echo "none"
+          echo "Statements slower than 2 s (auto_explain plans):"
+          docker logs "$PG_CONTAINER" 2>&1 | grep -A60 "LOG:  duration:" | head -600 || echo "none"
 
   runtime-role:
     # DB-ROLE (proposal, test only): the whole database suite again, with every application
@@ -168,7 +175,12 @@ jobs:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           docker exec "$PG_CONTAINER" psql -U postgres -qc "ALTER SYSTEM SET log_lock_waits = on" \
-            -c "ALTER SYSTEM SET deadlock_timeout = '1s'" -c "SELECT pg_reload_conf()"
+            -c "ALTER SYSTEM SET deadlock_timeout = '1s'" -c "LOAD 'auto_explain'" \
+            -c "ALTER SYSTEM SET session_preload_libraries = 'auto_explain'" \
+            -c "ALTER SYSTEM SET auto_explain.log_min_duration = '2s'" \
+            -c "ALTER SYSTEM SET auto_explain.log_analyze = on" -c "ALTER SYSTEM SET auto_explain.log_timing = off" \
+            -c "ALTER SYSTEM SET auto_explain.log_nested_statements = on" -c "SELECT pg_reload_conf()"
+          docker exec "$PG_CONTAINER" psql -U postgres -Atc "SELECT 'jit=' || current_setting('jit') || ' available=' || pg_jit_available()"
       - run: npx vitest run --config vitest.runtime.config.mts
       - name: Lock-wait evidence (PO-29 / FL-1)
         if: always()
@@ -179,6 +191,8 @@ jobs:
           cat test-results/lock-waits.jsonl 2>/dev/null || true
           echo "PostgreSQL lock-wait log lines:"
           docker logs "$PG_CONTAINER" 2>&1 | grep -E "still waiting for|acquired .* after|deadlock detected" || echo "none"
+          echo "Statements slower than 2 s (auto_explain plans):"
+          docker logs "$PG_CONTAINER" 2>&1 | grep -A60 "LOG:  duration:" | head -600 || echo "none"
 
   e2e-real:
     runs-on: ubuntu-latest
