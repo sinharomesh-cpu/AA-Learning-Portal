@@ -96,4 +96,30 @@ describe('M2 migration-credential guard', () => {
       expect(line).not.toMatch(/run:.*\$\{\{/);
     }
   });
+  it('MG-09 PO-37 A: ANALYZE is the last apply step, after apply and the plan after apply, never always()', () => {
+    const jobs = workflowJobs(readFileSync(WF, 'utf8'));
+    const apply = jobs.apply!;
+    const names = [...apply.matchAll(/^ {6}- (?:name: (.*)|uses: (\S+)|run: (.*))$/gm)].map(
+      (m) => m[1] ?? m[2] ?? m[3],
+    );
+    const last = names.at(-1)!;
+    expect(last).toMatch(/ANALYZE/);
+    const iApply = names.findIndex((n) => /^Apply/.test(n!));
+    const iAfter = names.findIndex((n) => /plan after apply/.test(n!));
+    expect(iApply).toBeGreaterThan(-1);
+    expect(iAfter).toBeGreaterThan(iApply);
+    expect(names.length - 1).toBeGreaterThan(iAfter);
+    const step = apply.slice(apply.indexOf('- name: Refresh planner statistics'));
+    expect(step).not.toMatch(/if:\s*(always|failure|cancelled)\(\)/);
+    expect(step).toContain('node scripts/db-analyze.mjs --expect-manifest-sha "$EXPECTED_MANIFEST_SHA"');
+    // The plan job never gets the credential or the ANALYZE step.
+    expect(jobs.plan).not.toContain('db-analyze');
+  });
+
+  it('MG-10 every step that pipes into tee runs in bash with pipefail, so a failure is never hidden', () => {
+    const wf = readFileSync(WF, 'utf8');
+    const steps = wf.split(/\n(?= {6}- )/);
+    for (const st of steps.filter((x) => /\|\s*tee /.test(x)))
+      expect(st, st.slice(0, 80)).toMatch(/^ {8}shell: bash$/m);
+  });
 });
