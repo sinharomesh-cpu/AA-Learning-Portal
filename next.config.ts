@@ -29,6 +29,16 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     '/**': ['./src/server/auth/data/common-passwords.txt'],
   },
+  // Storage audit (31 Dec 2026, PROPOSED): Vercel Functions run on glibc Linux x64, so the musl and WebAssembly
+  // builds of sharp and argon2 are never loaded there. Excluding them from every function trace.
+  outputFileTracingExcludes: {
+    '/**': [
+      './node_modules/@img/sharp-libvips-linuxmusl-x64/**',
+      './node_modules/@img/sharp-linuxmusl-x64/**',
+      './node_modules/@img/sharp-wasm32/**',
+      './node_modules/@node-rs/argon2-linux-x64-musl/**',
+    ],
+  },
   // The development indicator badge overlaps the phone bottom navigation.
   devIndicators: false,
   reactStrictMode: true,
