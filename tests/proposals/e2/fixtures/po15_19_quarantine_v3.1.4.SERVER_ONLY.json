@@ -1,0 +1,100 @@
+{
+  "dejection": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "faecal matter": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "faeces": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "fecal matter": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "feces": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "gorilla": {
+    "02483486-n": {
+      "d": "largest anthropoid ape; terrestrial and vegetarian; of forests of central west Africa",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "insect": {
+    "02162607-n": {
+      "d": "small air-breathing arthropod",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "ordure": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "pee": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "piddle": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "stool": {
+    "14878449-n": {
+      "d": "solid excretory product evacuated from the bowels",
+      "p": "noun",
+      "x": []
+    }
+  },
+  "urine": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "water": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  },
+  "weewee": {
+    "14879875-n": {
+      "d": "liquid excretory product",
+      "p": "noun",
+      "x": ["there was blood in his urine", "the child had to make water"]
+    }
+  }
+}
