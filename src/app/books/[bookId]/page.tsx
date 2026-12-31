@@ -24,6 +24,8 @@ const BACK: Record<string, [string, string]> = {
  * Reads a parent's book (CR-17 PR B1): the parent owner, or once published, the children it was
  * given to, their guardians and teachers linked to such a child in its subject. View only; no
  * download here (OC-41(5)). Everyone else, Admins included, gets their role's "not found" (W-5).
+ * RD-1D Stage 0: `/books/[bookId]` lists the chapters; `?chapter=[id]` opens Read full chapter and
+ * `&view=original` the page-by-page Original PDF. The RD-1 Concept diagrams block is unchanged.
  */
 export default async function BookPage({
   params,
@@ -49,6 +51,9 @@ export default async function BookPage({
     );
   }
   const withDiagrams = new Set(await chaptersWithDiagrams(db(), { id: viewer.id, role: viewer.role }, book));
+  // S0-D1: the chapter page keeps the existing address, `?chapter=[id]` (and `&view=original`).
+  const askedChapter = typeof raw.chapter === 'string' ? raw.chapter : null;
+  const known = !!askedChapter && book.chapters.some((c) => c.id === askedChapter);
   const [backHref, backLabel] = book.isOwner
     ? [`/parent/content/books/${book.id}`, 'Back to the book page']
     : (BACK[viewer.role] ?? ['/', 'Back']);
@@ -68,11 +73,15 @@ export default async function BookPage({
         </p>
       </div>
       <BookReader
+        bookId={book.id}
         title={book.title}
         fileId={book.fileId}
         pageOffset={book.pageOffset}
         chapters={book.chapters}
-        initialChapter={typeof raw.chapter === 'string' ? raw.chapter : null}
+        diagramChapterIds={[...withDiagrams]}
+        initialChapter={askedChapter && known ? askedChapter : null}
+        initialView={raw.view === 'original' ? 'original' : 'read'}
+        chapterMissing={!!askedChapter && !known}
       />
       {withDiagrams.size ? (
         <nav aria-label="Concept diagrams" className="flex flex-col gap-2 rounded-[20px] border border-card-border p-4">

@@ -153,6 +153,9 @@ test('a complete book split from its bookmarks: published, read by the child, vi
   await shot(k, phone ? 'B-library-phone' : 'B-library-desktop');
   await k.getByRole('link', { name: '2. Water (sample)' }).click();
   await expect(k.getByRole('heading', { name: 'Chapter 2: Water (sample)' })).toBeVisible();
+  // RD-1D Stage 0: the chapter opens on Read full chapter; the page-by-page view is Original PDF.
+  await expect(k.getByTestId('reader-page').first()).toBeVisible();
+  await k.getByRole('link', { name: 'Original PDF' }).click();
   await expect(k.getByText('PDF page 11')).toBeVisible();
   await expect(k.getByTestId('book-page')).toBeVisible();
   // The page is really drawn (not an empty canvas).
@@ -183,7 +186,13 @@ test('a complete book split from its bookmarks: published, read by the child, vi
   await t.goto(`/teacher/students/${child.id}`);
   await t.getByTestId('teacher-book').getByRole('link', { name: 'Science sample book' }).click();
   await expect(t.getByText('Science · view only')).toBeVisible();
-  await expect(t.getByTestId('book-page')).toBeVisible();
+  // RD-1D Stage 0: the book page lists the chapters first; a chapter opens on Read full chapter.
+  await t
+    .getByTestId('reader-chapter')
+    .first()
+    .getByRole('link', { name: /^Open chapter/ })
+    .click();
+  await expect(t.getByTestId('reader-page').first()).toBeVisible();
   await expect(t.getByRole('link', { name: /Download/ })).toHaveCount(0);
   expect((await t.request.get(`/files/${book!.file_id}?download=1`)).status()).toBe(404);
   expect((await t.request.get(`/files/${book!.file_id}`)).status()).toBe(404);
@@ -269,6 +278,9 @@ test('chapters from a PDF and from page photos; a book used as it is is split la
   await childSignIn(k, child.username, child.password);
   await k.goto('/student/library');
   await k.getByRole('link', { name: '1. Numbers (sample)' }).click();
+  // RD-1D Stage 0: photos read continuously; Original pages is the page-by-page view.
+  await expect(k.getByTestId('reader-photo').first()).toBeVisible();
+  await k.getByRole('link', { name: 'Original pages' }).click();
   await expect(k.getByTestId('book-photo')).toBeVisible();
   await k.getByRole('button', { name: 'Next ›' }).click();
   await expect(k.getByRole('img', { name: 'Page 2' })).toBeVisible();
@@ -347,8 +359,18 @@ test('SEC-15: a PDF carrying a script and actions is added and read without anyt
   watch(k);
   await childSignIn(k, child.username, child.password);
   await k.goto(`/books/${book!.id}`);
-  await expect(k.getByTestId('book-page')).toBeVisible();
-  await k.getByRole('button', { name: /Chapter two/ }).click();
+  // RD-1D Stage 0: the book page lists the chapters; each opens on Read full chapter.
+  await k
+    .getByTestId('reader-chapter')
+    .first()
+    .getByRole('link', { name: /^Open chapter/ })
+    .click();
+  await expect(k.getByTestId('reader-page').first()).toBeVisible();
+  await k
+    .getByRole('link', { name: /Chapter two/ })
+    .filter({ visible: true })
+    .first()
+    .click();
   await expect(k.getByRole('heading', { name: 'Chapter 2: Chapter two (sample)' })).toBeVisible();
   await expect(k.getByText('PDF page 3')).toBeVisible();
 
