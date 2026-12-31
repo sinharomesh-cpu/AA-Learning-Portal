@@ -74,3 +74,12 @@ pdf.js 6 does not evaluate code) and XFA forms are off. No book is sent anywhere
 > License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
 > express or implied. See the License for the specific language governing permissions and
 > limitations under the License.
+
+## Open English WordNet (Dictionary data, CR-11)
+
+The English Dictionary (CR-11, E-1) is built from Open English WordNet, filtered for children (DG-SAFE). The
+data is kept on AA Pro's server only. It is not part of this repository yet; the Dictionary is switched off.
+
+> Contains data from Open English WordNet (https://en-word.net/), licensed under the Creative Commons
+> Attribution 4.0 International licence (CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+> AA Pro has removed and hidden meanings for child safety; the remaining data is otherwise unchanged.

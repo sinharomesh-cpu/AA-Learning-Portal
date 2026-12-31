@@ -27,6 +27,13 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,
     // AA_DEMO_CLOCK pins the demo's "now" to 12:00 India time so results don't depend on the hour.
-    env: { NEXT_TELEMETRY_DISABLED: '1', AA_DEMO_MODE: 'true', AA_DEMO_CLOCK: '12:00' },
+    env: {
+      NEXT_TELEMETRY_DISABLED: '1',
+      AA_DEMO_MODE: 'true',
+      AA_DEMO_CLOCK: '12:00',
+      // E-1 Dictionary with the synthetic fixture only (never real data in tests).
+      AA_DICTIONARY_ENABLED: 'true',
+      AA_DICTIONARY_DATA: 'tests/fixtures/dictionary',
+    },
   },
 });

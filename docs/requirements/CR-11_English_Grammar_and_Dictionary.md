@@ -1,6 +1,6 @@
 # CR-11 — English Grammar and Dictionary on the child dashboard
 
-**Version:** 1.0 · 18 Oct 2026 · **Status:** feasibility done, plan agreed; designs to be drawn next. Nothing is built.
+**Version:** 1.1 · 29 Dec 2026 · **Status:** E-1 Dictionary built behind a switch that is off (§7); child activation BLOCKED. v1.0 (18 Oct 2026): feasibility done, plan agreed.
 **Source:** owner request, 18 Oct 2026, 11:05 IST: "Child Dashboard should be English Grammar and English Dictionary — help students to build grammar skills and build vocabulary — if any English word students want to understand that should explain properly with sentence. Check the feasibility first then make a plan; if any cost is incurred let me know before build." The owner's answers are recorded as **OC-94**.
 
 ## 1. Feasibility result
@@ -100,6 +100,44 @@ Each step is a separate pull request with all CI checks. If any step turns out t
 - Access: a child sees only their own progress and words; a parent only their own children's; teachers and admins nothing.
 - No outbound network call during look-ups.
 - Accessibility: keyboard use, screen-reader labels, 44 px touch targets, readable for primary-school children.
+
+## 7. E-1 as built (PO-05, 29 Dec 2026 09:32 IST)
+
+**IA-1 amendment (PO-05).** IA-1 option A stands, with one change: the Dictionary has **one route**,
+`/student/english/dictionary`. The `/student/english/dictionary/[word]` page is withdrawn. A look-up is a Server
+Action: the word travels **only in the POST body** to that page, never in a URL path or query string.
+
+| ID | Requirement (E-1) | Implemented in | Test |
+|---|---|---|---|
+| E1-R1 | Routes: `/student/english` (one tab, Dictionary) and `/student/english/dictionary`; student role only, checked on the server (page and action) | `src/app/student/english/**` | e2e "only students…" |
+| E1-R2 | The word is sent only in the POST body; the URL and browser history do not change | `actions.ts`, `DictionaryClient.tsx` | SAFE-T13, SAFE-T15 |
+| E1-R3 | Look-up order: validate → guard list (held and blocked words, server-only) → DG-SAFE static data → constant not-found | `src/server/dictionary/lookup.ts` | unit tests |
+| E1-R4 | Blocked, held, unknown and invalid input give one constant result that never contains the input | `lookup.ts` | SAFE-T01, SAFE-T02 |
+| E1-R5 | An inflected form of a held or blocked word is not found, even when WordNet lists it as a word of its own | `lookup.ts` | SAFE-T05 |
+| E1-R6 | Word forms (children → child, running → run) and case-insensitive matching | `lookup.ts` | unit tests |
+| E1-R7 | At most 3 meanings first, the rest under "More meanings"; child-friendly word-class names; "Hear it" uses the browser's own speech (FR-034.3) | `DictionaryClient.tsx` | e2e |
+| E1-R8 | Recently looked up: this tab only (sessionStorage), at most 10, found words only, Clear button, cleared at sign-out (DG-1) | `src/lib/dictionaryRecents.ts`, `AccountMenu.tsx` | SAFE-T10, T11, T12 |
+| E1-R9 | No application logging of looked-up words: the module logs fixed codes only | `lookup.ts` | SAFE-T14 |
+| E1-R10 | No analytics or third-party transmission; `Content-Security-Policy: connect-src 'self'` on the English area | `next.config.ts` | SAFE-T16, header unit test |
+| E1-R11 | `Cache-Control: no-store` on the English area | `next.config.ts` | header unit test; V-3 on TEST |
+| E1-R12 | Off unless `AA_DICTIONARY_ENABLED=true` and `AA_DICTIONARY_DATA` names a server-only data folder. No deployment sets them: **child activation BLOCKED** (DG-SAFE release gate) | `lookup.ts` | unit test |
+| E1-R13 | The credit "Contains data from Open English WordNet, CC BY 4.0" on the page (FR-034.6) | `dictionary/page.tsx` | e2e |
+
+**Not in E-1 (unchanged plan):** "Did you mean…?" and prefix suggestions (FR-034.2, second half), approved AA Pro
+meanings and restores (E-2), Word of the Day, My words (E-4). The real DG-SAFE data is not in the repository; tests
+use a synthetic fixture (`tests/fixtures/dictionary`).
+
+**Privacy assessment (PO-05).**
+- *Request URLs:* the word is never in a path or query (SAFE-T13).
+- *Application logs:* never logged (SAFE-T14).
+- *Analytics:* none exists in AA Pro; CSP blocks other origins (SAFE-T16).
+- *Browser history:* only `/student/english/dictionary` is recorded (SAFE-T15). The browser's form autofill is
+  switched off on the field (`autocomplete="off"`); whether a browser still keeps typed text is up to the browser
+  and is not claimed.
+- *Platform (Vercel) logging:* Vercel's documented request logs record the path and query, which are
+  `/student/english/dictionary` only. Whether the platform keeps anything else is checked on TEST (verification
+  V-1 to V-4 in the E-1 pull request), not assumed. Until then the claim is "not stored by AA Pro", not
+  "never logged".
 
 ## Sources
 
