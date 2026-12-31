@@ -23,8 +23,16 @@ const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${
 const STATIC: StaticData = fixture('po15_19_static_v3.1.4.json');
 const QUARANTINE: Quarantine = fixture('po15_19_quarantine_v3.1.4.SERVER_ONLY.json');
 const HELD = new Set(['pee']); // the DEFINE holds among these words (DG-SAFE v3.1.4 DEFINE_proposals.csv)
-const PENIS_AA_PRO =
-  "The part of a male's body used for passing urine. When grown up, it is also part of the body used to make babies.";
+// PO-38 (approved 31 Dec 2026): the AA Pro wording for (penis, 05534035-n), by age band. E-2 levels carry the DG-2
+// guidance grades: beginner 1-3 and intermediate 4-6 (Primary, grades 1-6), advanced 7-12 (Advanced, grades 7-12).
+const PENIS_PRIMARY =
+  'The penis is an external part of the male body. Urine (wee) leaves the body through it. It is a private part of the body.';
+const PENIS_ADVANCED = `${PENIS_PRIMARY} It is also part of the male reproductive system.`;
+const PENIS_BY_LEVEL: Record<string, string> = {
+  beginner: PENIS_PRIMARY,
+  intermediate: PENIS_PRIMARY,
+  advanced: PENIS_ADVANCED,
+};
 
 const adminUrl = process.env.DATABASE_URL ?? '';
 if (!adminUrl) throw new Error('Set DATABASE_URL to a Postgres admin connection (throwaway server only).');
@@ -137,20 +145,44 @@ describe('PO-15 to PO-19: exact-pair evidence (approved, not active)', () => {
     for (const w of ['stool', 'dejection']) expect(await senseIds(w), w).not.toContain('14878449-n');
   });
 
-  it('X05 PO-19 penis: the WordNet meaning can never be restored; only the reviewed AA Pro meaning appears', async () => {
+  it('X05 PO-19/PO-38 penis: never the WordNet meaning; only the approved AA Pro wording, shown by age band', async () => {
     await expect(restore('penis', '05534035-n', 'r')).rejects.toThrow(/not RESTORE|REPLACE/);
-    const [entry] = await app<{ id: string }[]>`SELECT english.entry_create_draft(${sa}, 'penis', 'noun', '05534035-n',
-      'intermediate', ${PENIS_AA_PRO}, NULL) AS id`;
-    expect(await lookupWord('penis', deps())).toEqual(NOT_FOUND); // a draft is never shown
-    await app`SELECT english.entry_approve(${sa}, ${entry!.id})`;
+    const ids: string[] = [];
+    for (const [level, meaning] of Object.entries(PENIS_BY_LEVEL)) {
+      const [entry] = await app<
+        { id: string }[]
+      >`SELECT english.entry_create_draft(${sa}, 'penis', 'noun', '05534035-n',
+        ${level}, ${meaning}, NULL) AS id`;
+      ids.push(entry!.id);
+    }
+    expect(await lookupWord('penis', deps())).toEqual(NOT_FOUND); // drafts are never shown
+    // Content governance: only an MFA-verified Super Admin approves; nobody else can.
+    await expect(app`SELECT english.entry_approve(${saNoMfa}, ${ids[0]!})`).rejects.toThrow();
+    for (const id of ids) await app`SELECT english.entry_approve(${sa}, ${id})`;
     const r = await lookupWord('penis', deps());
     expect(r).toEqual({
       status: 'found',
       word: 'penis',
-      reviewed: [{ part_of_speech: 'noun', level: 'intermediate', meaning: PENIS_AA_PRO, example: null }],
+      reviewed: [
+        { part_of_speech: 'noun', level: 'advanced', meaning: PENIS_ADVANCED, example: null },
+        { part_of_speech: 'noun', level: 'beginner', meaning: PENIS_PRIMARY, example: null },
+        { part_of_speech: 'noun', level: 'intermediate', meaning: PENIS_PRIMARY, example: null },
+      ],
       senses: [],
     });
+    // Age-band presentation: a child's grade picks the level whose DG-2 grade range contains it.
+    const bands = await app<{ level: string; min_grade: number; max_grade: number }[]>`
+      SELECT level, min_grade, max_grade FROM english.levels ORDER BY position`;
+    const forGrade = (g: number) => {
+      const lv = bands.find((b) => g >= b.min_grade && g <= b.max_grade)!.level;
+      return (r as { reviewed: { level: string; meaning: string }[] }).reviewed.find((x) => x.level === lv)!.meaning;
+    };
+    for (const g of [1, 2, 3, 4, 5, 6]) expect(forGrade(g), `grade ${g}`).toBe(PENIS_PRIMARY);
+    for (const g of [7, 8, 9, 10, 11, 12]) expect(forGrade(g), `grade ${g}`).toBe(PENIS_ADVANCED);
+    for (const g of [1, 6]) expect(forGrade(g)).not.toContain('reproductive');
+    // Never the WordNet meaning, never the other group members.
     for (const w of ['member', 'phallus']) expect(await senseIds(w), w).not.toContain('05534035-n');
+    expect(await lookupWord('phallus', deps())).toEqual(NOT_FOUND);
     expect(JSON.stringify(r)).not.toContain('male sex organ');
   });
 
