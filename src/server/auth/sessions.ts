@@ -169,9 +169,14 @@ export async function revokeSession(sql: Sql, token: string, now: Date = new Dat
   await sql`SELECT aa_security.session_revoke(${token}, ${now})`;
 }
 
-/** Signs an account out everywhere, e.g. after a password reset (G1-08 §3.4 step 6). */
-export async function revokeAllSessions(sql: Db, accountId: string, now: Date = new Date()): Promise<number> {
-  const [row] = await sql<Array<{ n: number }>>`SELECT aa_security.session_revoke_account(${accountId}, ${now}) AS n`;
+/**
+ * "Sign out everywhere" for the session's own account (§3.4 step 5c). DB-ROLE-3 Stage B (R-8): the database resolves
+ * the account from the raw session token and writes SESSIONS_REVOKED {reason, count}; the runtime can no longer sign
+ * an arbitrary account out (password changes, pauses and Admin deactivations end sessions inside their own audited
+ * protected functions).
+ */
+export async function signOutEverywhere(sql: Db, token: string, now: Date = new Date()): Promise<number> {
+  const [row] = await sql<Array<{ n: number }>>`SELECT aa_security.session_revoke_own_all(${token}, ${now}) AS n`;
   return row!.n;
 }
 

@@ -478,7 +478,8 @@ describe('AX: a change cannot commit without its audit row', () => {
       'session_lookup',
       'session_touch',
       'session_revoke',
-      'session_revoke_account',
+      // Stage B (0046, R-8): session_revoke_account is no longer granted; every account-wide revocation the runtime
+      // can reach goes through aa_security.sessions_revoke(), which writes SESSIONS_REVOKED / CHILD_SESSIONS_REVOKED.
       'mfa_enrol_start',
       'mfa_pending_secret',
       'mfa_enrol_state', // R-3 (0043): read-only
@@ -489,7 +490,10 @@ describe('AX: a change cannot commit without its audit row', () => {
         (x) =>
           !unaudited.includes(x.f) &&
           !x.body.includes('aa_security.audit(') &&
-          !x.body.includes('aa_security.window_open('),
+          !x.body.includes('aa_security.window_open(') &&
+          !x.body.includes('aa_security.sessions_revoke(') &&
+          // Stage B (0046): relationship functions keep the application's business audit rows (residual R-9).
+          !STAGE_B_RELATIONSHIP.includes(x.f),
       )
       .map((x) => x.f);
     expect(missing).toEqual([]);
@@ -501,6 +505,20 @@ describe('AX: a change cannot commit without its audit row', () => {
     ).toEqual([...unaudited].sort());
   });
 });
+
+/** Stage B (0046): actor-bound relationship functions; their LINK_* / MEETING_LINKS_* / RESOURCE_* rows stay in the app. */
+const STAGE_B_RELATIONSHIP = [
+  'link_request_create',
+  'link_set_subjects',
+  'link_end_by_parent',
+  'link_accept',
+  'link_decline',
+  'link_system_step',
+  'meeting_permission_grant',
+  'meeting_permission_withdraw',
+  'resource_share',
+  'resource_unshare',
+];
 
 describe('AI: audit rows cannot be removed, altered or forged through the protected path', () => {
   it('AI-01 the runtime cannot UPDATE, DELETE or TRUNCATE audit rows, nor call the audit helper', async () => {

@@ -14,7 +14,7 @@ import {
   signUp,
 } from '@/server/auth/accounts';
 import { passwordProblemMessage } from '@/server/auth/password';
-import { createSession, loadSession, revokeAllSessions, revokeSession, SESSION_COOKIE } from '@/server/auth/sessions';
+import { createSession, loadSession, revokeSession, SESSION_COOKIE, signOutEverywhere } from '@/server/auth/sessions';
 import { signInChild } from '@/server/children';
 import { db } from '@/server/db/client';
 import { realAuthEnabled } from '@/server/realAuth';
@@ -294,8 +294,9 @@ export async function changePasswordAction(_prev: FormState, fd: FormData): Prom
 export async function signOutEverywhereAction(): Promise<void> {
   requireRealAuth();
   const store = await cookies();
-  const session = await loadSession(db(), store.get(SESSION_COOKIE)?.value);
-  if (session) await revokeAllSessions(db(), session.accountId);
+  const token = store.get(SESSION_COOKIE)?.value;
+  const session = await loadSession(db(), token);
+  if (session && token) await signOutEverywhere(db(), token);
   store.delete(SESSION_COOKIE);
   redirect('/sign-in?signedOut=all');
 }

@@ -524,6 +524,7 @@ describe('M3 (0031) rollback, on a throw-away database (order: M3, then M2, then
         '0043_r3_admin_enrolment_window.sql',
         '0044_dbrole3_stage_a_identity.sql',
         '0045_f2_search_path.sql',
+        '0046_dbrole3_stage_b_actor_functions.sql',
       ]);
     } finally {
       await a.end();

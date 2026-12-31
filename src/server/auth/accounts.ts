@@ -3,7 +3,6 @@ import type { Db, Sql } from '@/server/db/client';
 import { writeAudit } from './audit';
 import { queueEmail, windowBucket } from './outbox';
 import { checkNewPassword, type CredentialProblem, hashPassword, verifyPassword } from './password';
-import { revokeAllSessions } from './sessions';
 import { checkThrottle, normaliseIdentifier, recordFailure, recordSuccess } from './throttle';
 import { hashToken, keyedHash, newToken } from './tokens';
 
@@ -374,11 +373,10 @@ export async function setPasswordWithToken(
   const result = await sql.begin(async (tx) => {
     const accountId = await consumeToken(tx, input.token, input.purpose, now);
     if (!accountId) return null;
-    // rev 3: the database writes PASSWORD_SET {via} with the change.
+    // rev 3: the database writes PASSWORD_SET {via} with the change; Stage B (R-8): it also ends every session.
     await tx`SELECT aa_security.account_set_password(${accountId}, ${passwordHash}, ${input.purpose}, ${now})`;
     const [row] = await tx<Array<{ email: string; display_name: string }>>`
       SELECT email, display_name FROM accounts WHERE id = ${accountId}`;
-    await revokeAllSessions(tx, accountId, now);
     // Other unused reset links for this account stop working too.
     await tx`UPDATE one_time_tokens SET used_at = ${now}
              WHERE account_id = ${accountId} AND purpose = ${input.purpose} AND used_at IS NULL`;
@@ -417,9 +415,8 @@ export async function changePassword(
   if (problem) return { ok: false, reason: 'password', problem };
   const passwordHash = await hashPassword(input.newPassword);
   await sql.begin(async (tx) => {
-    // rev 3: the database writes PASSWORD_CHANGE (success) with the change.
+    // rev 3: the database writes PASSWORD_CHANGE (success) with the change; Stage B (R-8): it also ends every session.
     await tx`SELECT aa_security.account_set_password(${input.accountId}, ${passwordHash}, NULL, ${now})`;
-    await revokeAllSessions(tx, input.accountId, now);
     await queueEmail(tx, {
       to: account!.email,
       template: 'password_changed',

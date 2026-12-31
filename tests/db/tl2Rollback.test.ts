@@ -255,6 +255,7 @@ describe('TL-2 rollback (0033)', () => {
         '0043_r3_admin_enrolment_window.sql',
         '0044_dbrole3_stage_a_identity.sql',
         '0045_f2_search_path.sql',
+        '0046_dbrole3_stage_b_actor_functions.sql',
       ]);
     } finally {
       await a.end();
