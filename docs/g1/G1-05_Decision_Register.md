@@ -1,6 +1,7 @@
 # AA Pro — G1-05 Decision Register
 
-**Version:** G1 v1.97 · 25 Oct 2026 · **Baseline:** FRD v1.1 · **Status:** for owner review.
+**Version:** G1 v2.03 · 27 Dec 2026 · **Baseline:** FRD v1.1 · **Status:** for owner review (documentation-only consolidation; not merged).
+**Current project status and roadmap:** `docs/status/AA_Pro_Project_Status_and_Roadmap.md` (RP-0, 11 Nov 2026, with a status update of 27 Dec 2026). Where this register and that document differ, this register wins.
 This register replaces section 12 of the Phase 0 Audit Report. Decision IDs are kept from Phase 0 (D-01 … D-31), so nothing is renumbered. New items start at D-32.
 
 **v1.2 changes:**
@@ -14,6 +15,201 @@ This register replaces section 12 of the Phase 0 Audit Report. Decision IDs are 
 - **OC-122** CR-16 AC-75: option (c) — current performance accepted, no migration 0027 now, teacher rate-proposal index reassessed before launch (pre-launch action PL-01). AC-75 is an accepted deviation, deferred — not closed.
 - **OC-123 / OC-124 / OC-125** Phase 3A (CR-17): human lessons 10–40 minutes, teacher-created Zoom links, packages deferred, adults and invented children only, in-app notifications as a testing limitation; Zoom/child-safety review before real children and Vercel free plan as a launch dependency; D3A-19 migration gate and PR 1 only approved. PRs 2–8 and migrations M1–M4 not approved.
 - **OC-126** V-2 verified (0001–0026 in the test database); reliable 12-month homework deletion recorded as launch requirement PL-05.
+
+**v2.03 changes (consolidated records, prepared 27 Dec 2026; documentation only; not merged):**
+- **Scope.** One documentation-only consolidation of the records that were drafted but never merged, plus the owner decisions recorded since 31 Oct 2026. It carries, without change of content: v1.98 (PR #132), v1.99 to v2.02 (PR #141) and the RP-0 records of 11 Nov 2026 (PR #148). It adds the entries listed below. No application code, configuration, migration, database or environment setting is changed by this version.
+- **Numbering convention applied** (as recorded in the v1.98 numbering note and used by RP-0): decisions approved after v1.97 keep **their own decision IDs** (for example TL-3, TU-x, D-TLS-x, RPD-x, PD-x, C-x). OC numbers are assigned **only** in the catch-up entry below: **OC-143 to OC-154** keep the provisional numbers already used in RTM v2.7 §3 (23 to 24 Oct 2026). No other OC number is assigned, and no decision is renumbered. Instructed by the owner on 27 Dec 2026, 08:51 IST.
+- **Catch-up entry OC-143 to OC-154** added to Part A, each with its original owner date and time from RTM v2.7 §3. FE-01 (managed replacement teacher) is recorded with OC-154 as a future-phase enhancement, **not approved for implementation**.
+- **Teaching Model Rev 7.1 owner-confirmed items** registered as **TM-OC** (Part A), with their original dates (28 Oct 2026, 23:35 to 29 Oct 2026, 12:14 IST). The Rev 7.1 recommendations [R] and open items [O] (decisions 1 to 6) stay **open**. Package rules apply only when package booking is approved (OC-123(3) unchanged).
+- **RD-1 and RD-1D decisions** registered under their own IDs (Part A): RD1-SCOPE (31 Oct), RD1-W1 (1 Nov), RD1-DA (9 Nov), RD1-A2 and RD1-A3 (2 Dec), RD1D-PLAN (13 Dec), RD1D-S0 (20 Dec).
+- **Dated PO acknowledgements, not historical approvals:** RD1-VER (27 Dec 2026, 08:46 IST, the Concept Diagram menu seen on the Parent/Teacher dashboard of the live TEST site) and REC-26D (26 Dec 2026, review of the requirements reconciliation). Each carries the date it was given.
+- **Historical approvals (RPD-5) unchanged:** no merge approval record has been located for PRs #129, #130, #133, #134 and #137 (migrations 0032 to 0034 and the TQ-4 fix). None is created or backdated here. Merge approvals for #122, #123, #124 (OC-144, OC-153) and #125 (OC-53 Approval 2) are recorded in RTM v2.7 and are carried into the catch-up entry.
+- **Project instructions v2.1** added as `docs/governance/Project_Instructions_v2.1.md` with a preface listing the later decisions that override specific v2.1 points (OC-89, RPD-3 and others). The text itself is unchanged; applying it to the project settings stays owner action A-01.
+- **Not changed:** every earlier OC and RPD entry, every open decision in Part C, the pre-launch list PL-01 to PL-05, OD-B, the $0 budget (OC-91), OC-03 and OC-89.
+
+**RP-0 records (owner, 11 Nov 2026 — commercial direction, typography, design ownership, Roadmap Phase 0; carried from PR #148 into v2.03 without change of content):**
+- **Numbering.** Open PR #141 reserves OC-143 onwards for a catch-up entry of earlier owner decisions (provisional OC-143 to OC-154, 23–24 Oct). To avoid clashing numbers, these decisions are recorded under their own IDs **RPD-1 to RPD-5**; OC numbers are assigned in the catch-up entry.
+- **RPD-1** OC-03 stays unchanged for the current scope. The future commercial direction (Academy subscription model; first two chapters free; quarterly, half-yearly and yearly options) is recorded for a later phase after a separate business decision. No payment functionality now. New open item **D-46**.
+- **RPD-2** existing typography and brand retained: Outfit headings, Plus Jakarta Sans portal body text, Inter on public pages, primary colour #006194; design tokens preserved unless the owner approves a change.
+- **RPD-3** Claude owns ongoing UI/UX design and frontend implementation; Google Stitch was used only for the initial design and is not an ongoing design dependency. OC-02 and OC-20 otherwise unchanged.
+- **RPD-4** Roadmap Phase 0 (housekeeping) approved: documentation only, on branch `claude/bold-tesla-4zg5wc`, nothing to `main`. Forward plan numbered RP-0 … RP-7 to avoid confusion with the historical delivery phases (confirmed in RPD-5).
+- **RPD-5** RP naming confirmed; RP-0 scope approved subject to final review; no retrospective approval records for migrations 0029–0034 — the fact that their approval records could not be located is documented instead.
+- New **Summary: status on 11 Nov 2026** added above the 14 Oct summary, which is kept unchanged as history.
+- Not changed: every earlier OC, every open decision (D-05b, D-10, D-17, D-24, D-26, D-28, D-45, D-01a, OD-B), the pre-launch list PL-01 to PL-05 and the $0 budget (OC-91).
+- Known register housekeeping left as it is to keep the history intact: the v1.2 and v1.78 change entries sit above the newer entries, and change entries for v1.67–v1.72, v1.79–v1.82 and v1.84 are not present.
+
+**v2.02 changes (owner, 30 Oct 2026, 23:57 IST — 0035 review conclusions; documentation only):**
+- **Notification redirection is resolved** by 0026's existing `notifications_check` (BEFORE INSERT OR UPDATE); the negative control and tests are accepted. No SQL change.
+- **The reminder transaction design is accepted, with one implementation condition:**
+  - claim due requests with a CTE (`SELECT … FOR UPDATE SKIP LOCKED`), then `UPDATE … RETURNING`;
+  - never `FOR UPDATE` on the UPDATE itself;
+  - the reminder mark and the notice commit in the same transaction, with rollback and retry if the notice fails.
+- **Confirmations given:** A6 will be implemented; A1–A6 will each be covered by implementation tests; D-28 stays open and is now pre-launch item **PL-06**; the 0035 checksums (`7ef01a91…e8f19a`, rollback `9c6bf5c5…cb47`) are preserved, and 0034 is unmodified.
+- **Recorded state:** 0035 is not pushed, has had no CI run, and hasn't been applied to any shared database. **The 0035 SQL text approval is pending.**
+- **Development continues** on already-authorised work. The deferred independent human review is not awaited (owner, reaffirmed).
+- **Gates unchanged:** SQL approval, push, CI, shared-database application, merge, restore point and deployment are each separate.
+
+**v2.01 changes (owner, 30 Oct 2026, 23:22 IST — 0035 final review requests; documentation only):**
+- **Accepted from revision 2:** the chapter-addition concurrency, correction-request race, teacher-link removal and repeated-sweep evidence, and the general direction of the notice recipient safeguard. **The final 0035 SQL text is not yet approved.**
+- **Required before final SQL approval:**
+  - evidence that a TL-5 notice can't later be redirected by an UPDATE (recipient, entity or type), with negative tests;
+  - the reminder's transaction and retry behaviour: never marked as sent if the notice fails, and no duplicates on repeated runs.
+- **TL-5 application requirements** (carried into the implementation):
+  1. The parent's correction history shows the original and the corrected state.
+  2. Teacher dashboard counts include only **open** correction requests.
+  3. The child never sees chapter outcomes or correction requests.
+  4. **Both** active parents receive the correction result and lapse notices.
+  5. The teacher's action notice never reveals the child's name.
+  6. **D-28 (retention) remains open.**
+- **Gates unchanged:**
+  - no push or PR for 0035;
+  - no merge of #137, #133 or #134;
+  - no shared-database application;
+  - no restore point created or used;
+  - no production deployment.
+  - SQL approval, push, CI, shared-database application and merge stay separate.
+
+**v2.00 changes (owner, 30 Oct 2026, 22:07 IST — TL-5 clarifications, 0035 review, TL-4 conditions, AC-39/60; documentation only):**
+- **Numbering** as in v1.98: recorded under their own decision IDs; OC numbers to be assigned in the catch-up entry (OC-143 onwards).
+- **The 0035 design and business-rule direction are accepted.** This does **not** approve pushing 0035, opening a PR, CI, applying it to any shared database or merging.
+
+*TL-5 clarifications (approved; settles v1.99 item 6):*
+1. A chapter may be added after a **topic-only** lesson; the topic counts towards the five-item maximum.
+2. Only **book chapters** can be added after the lesson; teachers cannot add free-text topics.
+3. On an **OC-53 kept lesson**, the teacher may record chapter outcomes but cannot add chapters they can no longer view.
+4. **Link-ended** correction requests may close through the existing shared sweep.
+5. A correction must **change the state or its reason**; "Keep as recorded" is the response when no change is needed.
+6. The **seven-day correction window** starts from the lesson end, on the database clock.
+7. The **fixed correction reason list** is approved, with no free text.
+8. **One in-app reminder** 24 hours before the window closes.
+9. **No extension** of the seven-day window for late correction requests.
+- The correction-request statuses of `Clarification_Notes_2026-10-30.md` Part A (Open, Corrected, Kept, Withdrawn, Lapsed: no response, Closed: link ended) are accepted with these points.
+- **D-28 remains open.** Retention is not finally approved for real-family launch.
+
+*Migration 0035 — further evidence required before a push request (owner, 22:07 IST, B.1–B.6):*
+- concurrent chapter additions on the same lesson (graceful position collision, no partial data);
+- the forced correction/request races, all three scenarios of the owner's review;
+- link removal, subject removal and teacher deactivation while a request is open;
+- a parent cannot withdraw a request the system has already closed;
+- notification recipients and safeguarding: children never receive chapter-outcome or correction-request notifications;
+- repeated sweeps give no duplicate notices or inconsistent statuses.
+
+*TL-4 (D-TLS-4 option A) — clarifications B.1–B.3 approved in principle:*
+- **24-hour minimum notice** for the replacement time.
+- The **new price snapshot**, shown and accepted as proposed.
+- The **atomic swap** approach.
+- **Condition before any SQL:** the commit-time (deferred) rule must check the **reciprocal** link between the original and the replacement, including the "rescheduled" reason. An unrelated confirmed lesson must never satisfy it.
+- The fault-injection and concurrency tests are retained. **The original lesson must stay confirmed if any step of the swap fails.**
+- D3A-6 (cancel and re-request) stays in force until TL-4 is approved and merged.
+
+*AC-39/60 (test-only):* the targeted bell-refresh failure simulation is **approved** (`Clarification_Notes_2026-10-30.md` Part C). All existing assertions are kept; no application behaviour changes.
+
+*Gates unchanged:*
+- No push or PR for 0035; no CI or shared-database application of 0035.
+- No merge of #137, #133 or #134; merge order #137 → #133 → #134; #138 never merged.
+- All restore-point gates preserved; no production deployment.
+- Migration 0034 and its checksum (`0f5a393b…07a5`) unchanged.
+- SQL approval, push approval, CI, shared-database application and merge approval stay separate.
+
+**v1.99 changes (owner, 29 Oct 2026, 19:11 IST to 30 Oct 2026, 20:25 IST — TL-3 delivery controls, TL-5, TL-6, TL-4 in principle, TU; documentation only):**
+- **Numbering** as in v1.98: recorded under their own decision IDs; OC numbers to be assigned in the separate catch-up entry (OC-143 onwards).
+- **Approving a decision approves no SQL, implementation, merge, shared-database migration, restore-point use or deployment.** Each needs its own approval.
+
+*TL-3 (teacher proposals):*
+- **Planned-chapter intent is optional (nullable)** (owner, 29 Oct 2026, 19:11 IST). Settled and not to be reopened (owner, 29 Oct 2026, 23:07 IST).
+- **Migration 0034 v1.4 SQL text** (sha256 `0f5a393b9728e4bc5bd0daf4e82f794a10a3028a1cd8c45e86347977344607a5`) and its two documented rollback guards were approved (owner, 29 Oct 2026, 19:52 IST) **only** for pushing the reviewed commit and opening a PR for CI (#133). Not approved:
+  - merging;
+  - applying it to the shared test database;
+  - creating or using the `before-TL3` restore point;
+  - deployment.
+- **TL-3 application development authorised** on a feature branch, with throw-away databases and CI on the development PR (#134) (owner, 29 Oct 2026, 20:33 IST).
+  - The approved 0034 SQL may not change without a new review and approval.
+  - PRs #126–#128 stay not approved for merge.
+  - PRs #131 and #132 keep their existing status.
+- **Independent human review: pending until full AA Pro portal delivery**, and it does not block authorised development. No reviewer may be invented. (Owner, 29 Oct 2026, 20:33 IST; reaffirmed 21:35, 23:07, and 30 Oct 10:11, 11:48 and 20:25.)
+- **Owner acceptance of the teacher-side journey** (29 Oct 2026, 23:31 IST, and 30 Oct 2026, 00:10 IST):
+  - the teacher **reviews** a proposal before sending it, with a server-checked price, and sends the price shown;
+  - the journey is verified through the real screens, desktop and phone.
+- **Merge order if approved:** #137 (TQ-4 fix for `main`) → #133 → #134. **#138 is a trial branch and is never merged.** After any approved rebase, the result is compared with trial tree `70a76f3` (owner, 30 Oct 2026, 11:48 and 20:14 IST).
+
+*Decisions of 30 Oct 2026, 20:25 IST (decision pack of 30 Oct 2026):*
+1. **Overlapping-request clean-up: option A.**
+   - Open requests and proposals overlapping a newly confirmed lesson close as "time no longer free" straight after the acceptance commits.
+   - The shared sweep stays as the safety net.
+   - Required test: a new overlapping request made between the commit and the clean-up.
+   - No business-rule change: "time no longer free" and first accepted wins are unchanged.
+2. **D-TLS-8 = option A**, with sub-points 1–6:
+   - The lesson's teacher records one state per chapter: Covered, Partly covered, Not covered (optional reason, up to 200 characters) or Revision needed.
+   - Requested, Planned and Scheduled are worked out from the lesson.
+   - Parents view the states and may ask for a correction.
+   - Sub-points:
+     1. States are prompted, not required; "Took place" is never blocked (D3A-7 unchanged).
+     2. No states when the lesson did not take place.
+     3. A chapter taught but not planned may be added at recording time, within five in total, only from chapters the teacher can view, labelled "Added after the lesson".
+     4. A free-text topic gets states like a chapter.
+     5. Booking, acceptance or Join never creates a state.
+     6. A suspended or cancelled lesson never gets states.
+3. **D-TLS-9 = option A.**
+   - States can be corrected for **7 days** after the lesson ends.
+   - Each correction is a new row superseding the earlier one, with an audit entry; then it is locked.
+   - The lesson-level outcome stays once-only (D3A-7).
+4. **D-TLS-14 = option A.** Structured chapter outcomes replace CR-10's "What we covered"; CR-10's other two texts stay for later.
+5. **D-TLS-15:** proceed with the append-only retention design (kept as long as the lesson record).
+   - **D-28 stays open** as a pre-launch decision.
+   - **The retention policy is not finally approved for real-family launch.**
+6. **TL-5 correction requests:**
+   - The owner asked for the status lifecycle and the no-response behaviour to be defined. They are proposed in `Clarification_Notes_2026-10-30.md` Part A and **await confirmation**.
+   - **Migration 0035** SQL and rollback may be prepared **for review only**: not pushed or applied until separately approved.
+7. **TL-6 (information-only chapter display) authorised ahead of the original sequence**, stacked on `tl3-app` as a separate draft PR.
+   - Scope: the three home pages (the child's today card, the parent's home, the teacher's home).
+   - Excluded: the material-request count and chapter-specific notices.
+   - No migration, permission change or new business rule.
+8. **Flaky tests (test-only):**
+   - **AC-44/74 fix approved**, provided the test reliably establishes the pre-expiry state first.
+   - **Missing page title:** synchronisation fix approved.
+   - **AC-39/60:** the broad failure simulation is not approved; a targeted approach was proposed (`Clarification_Notes_2026-10-30.md` Part C) and awaits approval.
+   - No application behaviour changes.
+9. **D-TLS-4 (TL-4) = option A, approved in principle.** An atomic change proposal; the original lesson stays confirmed until the change is accepted.
+   - **Before any implementation SQL**, three clarifications are pending (`Clarification_Notes_2026-10-30.md` Part B):
+     - the 24-hour rule when the original is less than 24 hours away;
+     - how a different price is presented and accepted;
+     - how a failed swap leaves the original confirmed.
+   - **D3A-6 (cancel and re-request) stays in force until TL-4 is approved and merged.**
+10. **TU-2 to TU-6 approved as recommended** (OC-154 detail):
+    - **TU-2:** a parent may cancel a suspended lesson at any time.
+    - **TU-3:** its meeting link is deleted immediately on suspension.
+    - **TU-4:** no automatic reinstatement.
+    - **TU-5:** a temporarily suspended teacher account counts as unavailable.
+    - **TU-6:** the child sees "This lesson won't happen. Your parent will arrange another."
+11. **TU-7 to TU-9 approved** (one-off time off):
+    - **TU-7:** teachers may block dates or times; those times leave new parent requests, and overlapping open requests and proposals close as "teacher unavailable".
+    - **TU-8:** confirmed lessons inside the time off have no automatic effect. They are resolved one by one by the existing cancellation and rebooking process **until TL-4 is delivered**.
+    - **TU-9:** families see only "not available", never the reason.
+12. **Preserved:** OC-154 and OC-53. **No automatic teacher reassignment** and **no automatic reinstatement** of suspended lessons.
+- **Unchanged and still open:** D-28 (retention); RS-1 to RS-6; CR-15 Phase B; OD-B (pre-launch blocker); the OC-143 onwards catch-up numbering; no production release.
+
+**v1.98 changes (owner, 29 Oct 2026, 14:25 IST — TL-3 teacher proposals: business decisions and rollback policy; documentation only):**
+- **Numbering note.** Owner decisions approved since v1.97 carry provisional numbers in the RTM (OC-143 to OC-154, 23–24 Oct) or only their decision IDs (CR-17 D3A-x, TL-1/TL-2 D-TLS-x and TL2-x, OD-A). They still need a separate catch-up entry. To avoid clashing numbers, the TL-3 decisions below are recorded under **their own decision IDs**, with OC numbers to be assigned in that catch-up.
+- **TL-3 Part B approved as recommended** (`TL-3_Owner_Decision_Checklist.md`, after Mateusz's BA review). Approving the decisions does **not** approve SQL, implementation, merging, migration or deployment; each needs its own approval.
+  1. **D-TLS-1:** a teacher-proposed lesson is never confirmed without the parent accepting that lesson (OC-45). TL-3 is single proposals only. Recurring classes stay in phase RS; **RS-1 to RS-6 are not decided**.
+  2. **D-TLS-2:** an eligible, linked, approved, active teacher may propose, only in a ticked subject. Either active parent may accept or decline. The teacher may withdraw their own proposal. Students make none of these decisions.
+  3. **D-TLS-3:** 10–40 minutes in 5-minute steps; 24 hours to 4 weeks ahead; any 5-minute start, not limited to the teacher's usual times; never over an already confirmed lesson.
+  4. **D-TLS-5:** a proposal expires after 48 hours, or 2 hours before the start if sooner. At most 10 open proposals per teacher per child; one open proposal per time slot.
+  5. **D-TLS-12:** the applicable hourly price is shown before acceptance, using the request price-snapshot rule. A teacher without an applicable hourly price can't propose. Information only: no payment processing (OC-03).
+  6. **D-TLS-13:** outstanding proposals close as "link ended" when the teacher's link or subject ends. OC-53 is unchanged.
+  7. **D-E2E-2:** at most five chapters in total per lesson.
+  8. **D-E2E-3:** option (b). Teacher-planned chapters are saved with the proposal, and when the teacher accepts a parent's request. The parent is notified under the approved in-app behaviour; no external messaging. *(The owner's wording says "save … when the parent accepts the proposal"; Mateusz is asked to confirm that this matches option (b) as the checklist defines it.)*
+  9. **D-E2E-4:** option (b). The teacher's scheduling form shows past lessons (chapters; took place or did not), reusing authorised records and access rules.
+  10. **TL3-1:** material requests are allowed on proposals and close when the proposal closes.
+  11. **TL3-2:** no free-text teacher-to-family messages while the OD-B safeguarding controls aren't built and approved.
+  12. **TL3-3:** children never see a pending proposal, only confirmed lessons (D3A-23).
+  13. **TL3-4:** an open proposal doesn't reserve the time. The first valid acceptance wins; concurrent acceptance can never confirm two conflicting lessons.
+  14. **TL3-5:** a booking-details page for the parent shows teacher, subject, date and time in the parent's time zone, duration, price, chapters, material requests and status. It has Accept and Decline (optional reason).
+- **TL3-6 = Option D** (owner, 29 Oct 2026, 14:25 IST): **no rollback script; a reviewed forward-fix migration instead.** This replaces the Option C approval of 28 Oct 2026, 20:39 IST.
+  - Rationale (owner): avoid a rollback that could remove or mis-attribute proposal history.
+  - The `before-TL3` restore point stays a last-resort recovery measure under the established procedure.
+  - This selects the policy only: it doesn't approve unreviewed SQL, a database change or deployment.
+- **Unchanged and still open:** D-TLS-4 (confirmed-lesson changes stay cancel and re-request, D3A-6); RS-1 to RS-6; CR-15 Phase B (packages deferred); OD-B (pre-launch blocker); no production release.
 
 **v1.97 changes (owner, 25 Oct 2026, 13:18 IST — OD-A decided; OD-B open; B1–B4):**
 - **OD-A decided:** OC-53 Option A applies when a parent removes a teacher **or removes one child's link** to that teacher (that child's lessons with the teacher), and when a parent **unticks one subject** (only that child's lessons in that subject). Unrelated children, subjects and lessons are not affected; a lesson whose link ended by some other, earlier event is never kept by the parent's change. Preserved lessons keep the explicit, lesson-scoped Join Class permission model of v1.96.
@@ -522,6 +718,33 @@ This register replaces section 12 of the Phase 0 Audit Report. Decision IDs are 
 | **OC-140** | **Email settings added, sending still off.** The owner created a Resend API key (sending access, `mail.aaprolearn.com` only; never shared in chat) and added to Vercel `aa-pro-test`, Production only: `EMAIL_PROVIDER_API_KEY` (Secret), `EMAIL_PROVIDER`, `EMAIL_FROM_ADDRESS` (sender "AA Pro", mailbox `no-reply` on `mail.aaprolearn.com`), `EMAIL_ALLOWED_RECIPIENTS` (the owner's own address only) and `APP_BASE_URL` (`https://test.aaprolearn.com`), all Config except the key. The owner confirmed names, values and Production-only, and that `EMAIL_SENDING` and `EMAIL_ALLOW_ALL_RECIPIENTS` are absent. Vercel's redeploy prompt was dismissed; the settings take effect at the next deployment. Nothing added to `aa-learning-portal`. | Owner, 23 Oct 2026, 00:07–00:20 IST | Done; PR #120 not merged |
 | **OC-141** | **PR #120 merged (email code, sending off).** Approved 00:36 IST after the branch was updated with `main` and all 11 checks passed. Merged as `726c97a`; `aa-pro-test` and `aa-learning-portal` production rebuilt successfully; CI on `main` green; no migration. With `EMAIL_SENDING` unset, emails stay in the test mailbox; links now use `APP_BASE_URL` (`https://test.aaprolearn.com`). The demo cannot send. Switching sending on for one test needs separate approval. | Owner, 23 Oct 2026, 00:36 IST | Done |
 | **OC-142** | **Friends & Family email testing model (documentation only).** (1) `EMAIL_SENDING` remains enabled in `aa-pro-test`. (2) `EMAIL_ALLOWED_RECIPIENTS` remains unchanged: only the currently listed Super Admin address receives real email through Resend. (3) Friends & Family testers use the existing test mailbox (`/dev/mailbox`) and the shared test-site credentials to test account confirmation, Forgot Password, password reset and teacher invitations. (4) The owner accepts the current shared mailbox access for this controlled demo-testing phase, including that testers may see emails and links belonging to other demo accounts. (5) Email limits remain unchanged; the owner considers the current daily limit sufficient and will say if needs change. For reference: Resend's free plan allows 100 emails a day and 3,000 a month; AA Pro's own caps stop at 90 a day and 2,900 a month (defaults, `EMAIL_DAILY_LIMIT` / `EMAIL_MONTHLY_LIMIT` not set). (6) No mailbox restriction, code change, environment-variable change, recipient-list change, redeployment or other implementation change is approved by this decision; the mailbox restriction proposed on 23 Oct is not adopted. (7) Additional budget remains ₹0; no paid plan or service is approved. (8) Before moving beyond Friends & Family testing or introducing real user data, mailbox access controls and privacy requirements are reassessed. Existing safeguards unchanged: emails to addresses not on the list stay in the outbox and are never sent; `EMAIL_ALLOW_ALL_RECIPIENTS` stays unset. Advice given, not a requirement: testers use invented `@example.com` addresses and invented data. | Owner, 23 Oct 2026, 11:02 and 11:04 IST | Recorded |
+| **RPD-1** | **Commercial model: OC-03 unchanged; future direction recorded.** (1) OC-03 stays in force for the current development scope: no payments, credits or subscriptions are designed or built. (2) The future commercial direction of AA Pro is preserved: an **Academy subscription model**, with the **first two chapters free** and **quarterly, half-yearly and yearly** subscription options. (3) Payments and subscriptions are implemented only in a future phase (RP-6), after a separate business decision and approval. (4) No existing commercial decision is changed (the OC-79 survey-only rule and the OC-76(8) / OC-77(4) "AA Pro does not process payments" rules in CR-13 are unchanged). Open details are tracked as D-46. | Owner, 11 Nov 2026 | Recorded; nothing to build |
+| **RPD-2** | **Typography and brand retained.** Outfit for headings, Plus Jakarta Sans for portal body text, Inter for public pages (as OC-11 and OC-83). Primary brand colour **#006194**. The existing brand identity and design tokens (`src/styles/`) are preserved unless the owner explicitly approves a change. Guardrails: `docs/design/Design_Ownership_and_Brand_Guardrails.md`. | Owner, 11 Nov 2026 | Recorded; no change to code |
+| **RPD-3** | **Design ownership.** Google Stitch was used only for the initial design and is not an ongoing design dependency. From 11 Nov 2026 Claude is responsible for ongoing UI/UX design, design improvements, responsive layouts, design consistency and frontend implementation, with the owner approving designs and decisions. The design baseline is the AA Pro implementation (tokens, UI kit, approved boards). The redacted Stitch files in `design-reference/` stay read-only as historical reference (OC-20); OC-02's "FRD is the requirements baseline" is unchanged. | Owner, 11 Nov 2026 | Recorded |
+| **RPD-4** | **Roadmap Phase 0 (housekeeping) approved, documentation only.** On branch `claude/bold-tesla-4zg5wc`: update documentation to reflect the actual implementation and future roadmap. Not allowed: changes to application source, migrations, configuration, authentication, APIs or business logic; installing packages; running migrations; environment variables or secrets; hosting, Vercel, Neon or GitHub settings; committing, merging or pushing to `main`. All architectural decisions and open decision references are preserved. RP-1 and any functional work wait for the owner's explicit approval of the RP-0 outcome. | Owner, 11 Nov 2026 | Done on branch; awaiting owner review |
+| **RPD-5** | **RP naming, RP-0 approval and historical migration approvals.** (1) Roadmap Phases RP-0 to RP-7 are confirmed as the names of the forward plan, distinct from the original delivery phases. (2) RP-0's documentation-only scope is approved, subject to final review of its pull request; it is not merged into `main` without the owner's explicit approval. (3) **No retrospective approval records are created** for the merges of migrations 0029–0034 without documentary evidence. Instead it is recorded that **their approval records could not be located**: they were not found in this register on `main`, in the merge commit messages, or in the open records PRs #132 and #141. PR #141 (not merged) records that 0034's SQL was approved on 29 Oct 2026 only for push and CI, and gives a merge order #137 → #133 → #134 "if approved"; PRs #129, #130, #133 and #134 were titled "do not merge" and were merged between 27 and 31 Oct 2026. Pull request conversations on GitHub were not reviewed. The existing audit history is preserved unchanged. | Owner, 11 Nov 2026 | Recorded |
+| **OC-143** | **CR-17 PR 2 business scope approved (catch-up; provisional number in RTM v2.7).** The 16 defaults D3A-2 to D3A-7, D3A-10 (types), D3A-13, D3A-15 to D3A-17 and D3A-21 to D3A-25, with the scope-document clarifications; the owner's M1 review (23 Oct 2026, 20:52 IST) led to M1 revision 2. | Owner, 23 Oct 2026 (time not recorded); RTM v2.7 §3 | D3A-13 and D3A-24 later amended by OC-154 and OC-53 |
+| **OC-144** | **PR 2 and M1 revision 2 approved**, including merge once the conditions were met (owner review of desktop and phone screenshots); conditional authorisation for PR 3, PR 7 and PR 8. | Owner, 24 Oct 2026, 00:38 IST; RTM v2.7 §3 | Merge approval for PR #122 (migration 0029) |
+| **OC-145** | **Paused or withdrawn public listings:** an already-linked family can still see free times and book; new families cannot. | Owner, 24 Oct 2026, 00:48 IST; RTM v2.7 §3 | Built in PR #122 |
+| **OC-146** | **PR #122 merged** as `f852cee`; 0029 applied to the shared test database (04:23:51 UTC); owner confirmed Book a teacher, Family calendar, teacher dashboard and My schedule on the test site. | Owner, 24 Oct 2026, 09:52–10:26 IST; RTM v2.7 §3 | Owner test-site verification of the listed pages |
+| **OC-147** | **D3A-1 approved (Option A):** the parent allows a teacher's own Zoom links once per teacher and child; either parent may grant or withdraw; withdrawal is immediate; removing the teacher–child link revokes; re-linking needs fresh approval. | Owner, 24 Oct 2026, 12:44 IST; RTM v2.7 §3 | Built in PR #123 |
+| **OC-148** | **D3A-8 approved:** meeting links are deleted 7 days after the scheduled lesson end, and immediately on cancellation; clean-up at the next eligible site activity. | Owner, 24 Oct 2026, 12:44 IST; RTM v2.7 §3 | Built in PR #123; scheduled deletion remains PL-05 |
+| **OC-149** | **M2 (migration 0030, meeting links) approved for push and CI only**, not for applying to the shared database, merging or deploying. | Owner, 24 Oct 2026, 12:44 IST; RTM v2.7 §3 | Superseded for merge by OC-153 |
+| **OC-150** | **D3A-10 15-minute reminder approved as best-effort in-app only:** no email, WhatsApp, SMS, push, scheduler or configuration. | Owner, 24 Oct 2026, 12:44 IST; RTM v2.7 §3 | Built in PR #124 |
+| **OC-151** | **"A+" calendar file deferred.** | Owner, 24 Oct 2026, 12:44 IST; RTM v2.7 §3 | Calendar sync stays out (OC-03) |
+| **OC-152** | **Human-teacher UI direction accepted:** keep the design and make only necessary corrections. Not approval of unverified functionality or of deployment. | Owner, 24 Oct 2026, 14:47 IST; RTM v2.7 §3 | Design direction only |
+| **OC-153** | **Merge PR #123 and apply 0030 to the shared test database**, under controls (restore point verified, Preview isolation, green checks, approved migration procedure, database verification, post-merge checks, rollback order, no production); **in principle, merge PR #124** once the shared-code overlap is resolved and the full suite passes. Test environment only. | Owner, 24 Oct 2026, 18:05 IST; RTM v2.7 §3 | Carried out: merges `5c33b62` and `8462f27` |
+| **OC-154** | **Teacher unavailability, current model:** when a teacher is deactivated or closed, removed from AA Pro, or no longer authorised for the child and subject, affected confirmed lessons not yet ended become **"Suspended — teacher unavailable"** (never deleted); parents are told; booking and audit history are kept; Join Class and the meeting link are disabled; completed lessons are unchanged; the parent may review, cancel or rebook; **no automatic replacement**. Closes D-45 for lessons; amends D3A-13 and D3A-24 for teacher-side causes. **FE-01** (AA Pro-managed replacement teacher) is recorded as a future-phase enhancement, **not approved for implementation**. | Owner, 24 Oct 2026, 19:45 IST; RTM v2.7 §3 | Not built: `main` still cancels until TU is approved and merged (TU-2 to TU-9 in v1.99 to v2.02) |
+| **TM-OC** | **Teaching Model Rev 7.1, owner-confirmed items (registered here; recorded under their own IDs).** OS-1 to OS-4 (package notice cut-off 30 min, no fee; hourly conducted × agreed rate, information only; package agreed classes within a completion period); A1 to A8 (hourly rules; interim A8: chargeable only when the teacher records `completed`); B1 to B8 (package: linked replacement when the teacher can't conduct; late notice or child no-show counted; automatic extension; replacements never add classes); D1 to D8 (7-day replacement offer deadline; obligation persists; two-level escalation, each stage timestamped, next stage 48 h after the preceding one); C1 to C5 and OP-4 (Teacher No-Show after 10 min is a system event, never a child no-show, never overwriting the D3A-7 outcome); E1 to E12 (attendance prompt 5 min before the end; child's Mark Attended is an assertion; teacher fallback; parent 72 h to accept or dispute; AA Pro team owns disputes); F1 to F8 and OP-1 (submission deadline = earlier of end + 48 h and the next scheduled class; `not_submitted` with the default package count); OP-2, OP-2b, OP-3a/3b, OP-4b/OP-6, OP-5, OP-7/OP-16, OP-8, OP-11, OP-13 as written in Rev 7.1 §1.1. | Owner clarifications 28 Oct 2026, 23:35 IST; 29 Oct 2026, 00:14, 01:03 and 01:37 IST; BA recommendations approved 29 Oct 2026, 12:14 IST (`Teaching_Model_Rev7_Package_and_Hourly.md` §1.1) | Requirements only; no implementation authorised. Package rules apply only once package booking is approved (OC-123(3)). Rev 7.1 decisions 1 to 6 and the items listed as still open there remain **open** |
+| **RD1-SCOPE** | **RD-1 scope:** the Concept Diagram is parent-authored in v1; chapter tools stay with the chapter; AI-generated diagrams or study tools are not built now (any future generator would only make drafts for human review). | Owner direction, 31 Oct 2026 | Scope of RD-1 |
+| **RD1-W1** | **Parent-light, automation-first publishing:** automatic validation, then one Publish; no checkbox and no extra confirmation dialog. | Owner direction, 1 Nov 2026, 19:02 IST | Built in RD-1 |
+| **RD1-DA** | **Dual author (Parent and Teacher):** GO for the dual-author capability; then "Shared Teacher Content with Per-Student Publication History". | Owner decisions, 9 Nov 2026 (GO received 19:30 IST; publication model received 20:48 IST) | Basis of the dual-author schema reviewed in v2 to v6 |
+| **RD1-A2** | **Release SQL approved:** the eight RD-1 migration and rollback files (0038 to 0041 and their rollbacks) by their exact SHA-256 values, for the RD-1 TEST release only, subject to four conditions: files byte-identical and verified after merge; Neon restore branch `pre-rd1-0038` from the verified TEST branch; `main` re-checked before merge; future TL-5, TL-4 and TU migrations preserve `content_oversight` and prove compatibility with an RD-1 database. | Owner, 2 Dec 2026, 08:22 IST (PR #149 comment) | Not production; no other migration approved |
+| **RD1-A3** | **PR #149 merge approved** for the RD-1 TEST release, subject to the restore point, the four A2 conditions and an unchanged head (`750507a`) and base; post-merge checks of the four migration log entries, ledger checksums, deployment Ready status and Parent, Teacher and Super Admin menu smoke checks. | Owner, 2 Dec 2026, 08:22 IST (PR #149 comment) | Merged `4c3e6a6`; the fingerprint fix PR #150 merged as `e3760ac` the same day |
+| **RD1D-PLAN** | **RD-1D plan approved with conditions:** PD-1 = A (manual authoring by parents and authorised teachers; AI content not authorised this release); PD-2, PD-3, PD-8, PD-11 deferred; PD-4 approved (book owner and currently linked teachers, RD-1 model); PD-5 and PD-6 conditionally approved (12 months, after deletion, account deletion, access and isolation are built and tested); PD-7 approved (Read Full Chapter and Original PDF as an existing requirement); PD-9 (feedback immediate for Grades 1–3, end of quiz for 4–12) and PD-10 (unlimited retakes; best and latest shown) approved. Conditions C-1 to C-10 (revision references; review when textbook content changes; previous version kept until replaced; answer keys never sent before submission; RD-1 per-student teacher publication rules; server-side access control; oversight never shows a child's answers or scores; retention and deletion proven before progress records; `content_oversight` preserved and PostgreSQL 16, 17 and 18 tested; numbers 0042 onward provisional). Approval is per stage. | Owner, 13 Dec 2026, 22:21 IST (RD-1D plan rev 3) | Only Stage 0 preparation authorised then |
+| **RD1D-S0** | **RD-1D Stage 0 approved in principle** with corrections A (route `/books/[bookId]?chapter=[id]`, `view=original`), B (screen-reader limitation documented), C (last reading position in Stage 4; no persistent browser storage), D (PostgreSQL 16, 17 and 18). Stage 0 coding on a new branch, a PR with full CI, then wait for merge approval. Not migrations, merging, deployment or Stages 1 to 5. | Owner, 20 Dec 2026, 10:45 IST | PR #151 open, not merged |
+| **REC-26D** | **Requirements reconciliation review (dated acknowledgement):** the 25 Dec pack is accepted as the first historical reconciliation; the final baseline is not yet approved; the English Dictionary stays a separate Child Dashboard module; the AI Teacher remains the final major implementation stage (historical name RP-3, delivered as workstream W7); the $0 budget is unchanged and no provider is introduced without separate approval; development stays paused. | Owner, 26 Dec 2026, 08:04 IST | Records the direction given on that date |
+| **RD1-VER** | **PO live-TEST verification acknowledgement (dated; not a historical approval):** the owner confirmed that on the live TEST environment the Concept Diagram menu is visible on the Parent/Teacher dashboard, after PR #149 and PR #150. The owner stated the check had been made earlier; the record carries the date it was received. CI verification and this live-TEST confirmation are recorded separately. | Owner, 27 Dec 2026, 08:46 IST | Menu visibility confirmed. The A3 post-merge checks (migration log entries, ledger checksums, Super Admin menu) and the RD-1 acceptance journey stay in the validation register until evidenced |
 
 ## Part B — Resolved in favour of the FRD (no approval needed; you may override)
 
@@ -576,6 +799,7 @@ This register replaces section 12 of the Phase 0 Audit Report. Decision IDs are 
 | **D-28** | Data residency, hosting region and retention | Decide before any deployment with real data | — | Provider/region, legal | **Yes** | Pre-production |
 | ~~D-35~~ | **Closed → OC-44.** | | | | | |
 | **D-01a** | Final AI tutor display name | Keep "AA Pro AI Tutor" / "AI Tutor" | A persona label under AA Pro | Copy only (central config) | **Yes**, non-blocking | None |
+| **D-46** | Commercial model details for the future Academy subscription (RPD-1): what a "chapter" is for the free allowance (AI Tutor course content, parents' books, or both); prices and currency; plan lengths (quarterly, half-yearly, yearly) and renewal; what a subscription unlocks (AI sessions, human-teacher lessons, library); family vs per-child plans; payment provider, taxes and refunds; how the existing OC-76(8) / OC-77(4) "AA Pro does not process payments" rules (CR-13) would change | No recommendation until the business decision is opened | — | Data model, entitlements, legal, payment provider cost | **Yes** | RP-6 (future phase) |
 | ~~D-42~~ | **Closed → OC-53.** | | | | | |
 | ~~D-43~~ | **Closed → OC-54.** | | | | | |
 | ~~D-44~~ | **Closed → OC-58.** | | | | | |
@@ -600,7 +824,42 @@ This register replaces section 12 of the Phase 0 Audit Report. Decision IDs are 
   5. applies branch protection on `main` (A-03), which private repositories need GitHub Pro for;
   6. records the change in this register.
 
+## Summary: status on 27 Dec 2026 (v2.03)
+
+| Item | State |
+|---|---|
+| `main` | `e3760ac` (2 Dec 2026, PR #150). Migrations 0001–0034 and 0038–0041; 0035 (TL-5), 0036 (TL-4) and 0037 (TU) planned, not merged |
+| RD-1 Concept Diagram | Merged with CI green (PR #149, #150). Menu seen on the Parent/Teacher dashboard of the live TEST site (RD1-VER, 27 Dec). A3 post-merge checks and the acceptance journey: in the validation register |
+| RD-1D | Plan approved with conditions (RD1D-PLAN). Stage 0 approved in principle (RD1D-S0); PR #151 open, awaiting merge approval. Stages 1 to 5 not authorised |
+| Records | v1.98 to v2.02 (PRs #132, #141) and RP-0 (PR #148) carried into this version; OC-143 to OC-154 catch-up added; TM-OC registered |
+| Historical approvals | Not located for PRs #129, #130, #133, #134, #137 (RPD-5). Not created or backdated |
+| Forward plan | RP-0 to RP-7 names kept. The AI Teacher keeps its historical name RP-3 and is delivered as the final workstream W7 (REC-26D) |
+| Commercial model | OC-03 in force; future Academy direction RPD-1; D-46 open |
+| Open, not decided | D-05b, D-10, D-45 (homework part H-N6; lessons closed by OC-154), D-17, D-24, D-26, D-28, D-46, D-01a, OD-B; Teaching Model Rev 7.1 decisions 1 to 6; pre-launch PL-01 to PL-05 |
+
+## Summary: status on 11 Nov 2026 (RP-0)
+
+| Item | State |
+|---|---|
+| Delivery Phases 0, G1, 1 | **Complete** |
+| Phase 2 (accounts and permissions) and follow-on CR-12 point 1, CR-13, CR-15 Phase A, CR-16 | **Built** (migrations 0001–0026) |
+| Phase 3A / CR-17 (human teaching and homework) | **Built through TL-3** (migrations 0027–0034; latest merge PR #134, 31 Oct 2026). Open: D-45, OD-B, CR-12 point 2 (trial lesson) |
+| Phase 4 (uploads and library) | Largely built early (stored files, teacher resources, parents' books). D-17, D-26 open |
+| Phase 5 (AI classroom) | Session rules and a provider-independent controller only; no provider (R-AI-1, OD-10) |
+| Phase 6 (Zoom) | Teacher-pasted links with parent permission only; D-10, PL-03 open |
+| Phase 7 (notifications) | In-app built; email via Resend to the Super Admin only (OC-142); WhatsApp not built (PL-04) |
+| Phase 8 / production | Not started; D-28, PL-02 open. Public domain shows the Launching Soon page only |
+| Work in flight | 16 open pull requests, not merged (for example TL-4 move a confirmed lesson #142/#143, TL-6 #139, admin deadlock fix #147, records #132/#141); see the status document §3.1 |
+| Historical approvals | Approval records for the 0029–0034 merges could not be located (RPD-5) |
+| Forward plan | Roadmap Phases RP-0 … RP-7 (`docs/status/AA_Pro_Project_Status_and_Roadmap.md` §8). RP-0 done on branch, awaiting review |
+| Commercial model | OC-03 in force; future Academy subscription recorded (RPD-1); D-46 open |
+| Design | Claude owns ongoing UI/UX (RPD-3); brand and tokens retained (RPD-2) |
+| Owner actions still open | A-01 (project instructions), A-03 / A-08 (private repository, branch protection) |
+| Open, not decided | D-05b, D-10, D-17, D-24, D-26, D-28, D-45, D-46, D-01a, OD-B; pre-launch PL-01 to PL-05 |
+
 ## Summary: status on 14 Oct 2026 (about 19:40 IST)
+
+*Historical snapshot, kept unchanged. D-25 has since closed (OC-61); see the 11 Nov 2026 summary above for the current state.*
 
 | ID | State |
 |---|---|
