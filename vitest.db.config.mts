@@ -17,6 +17,8 @@ export default defineConfig({
     environment: 'node',
     include: ['tests/db/**/*.test.ts'],
     globalSetup: ['./tests/db/global-setup.ts'],
+    // PO-29 / FL-1: a snapshot of sessions and locks for any test still running after 5 seconds.
+    setupFiles: ['./tests/support/lockWatch.ts', './tests/support/analyzeBetweenFiles.ts'],
     // Files share one database; keep them sequential so tests stay simple to reason about.
     fileParallelism: false,
     testTimeout: 20_000,

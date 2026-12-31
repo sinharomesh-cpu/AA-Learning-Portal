@@ -166,10 +166,17 @@ describe('PR 7: the bell refresh creates it (and nothing outside AA Pro)', () =>
   it('refreshBell counts the new reminder at once; no email is queued', async () => {
     const f = await family();
     await lesson(f, 6 * 60);
-    const before = (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM email_outbox`)[0]!.n;
+    // PO-29 (T-ORDER): count only this family's email. refreshBell also runs the shared CR-16 sweep, which may
+    // rightly email other tests' users whose deadlines pass on the real clock; that is not this test's concern.
+    const mine = async () =>
+      (
+        await sql<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM email_outbox o JOIN accounts a ON a.email = o.to_address
+          WHERE a.id IN (${f.parent}, ${f.parent2}, ${f.t})`
+      )[0]!.n;
+    const before = await mine();
     const r = await refreshBell(sql, f.child, 'http://localhost');
     expect(r.unread).toBe(1);
-    const after = (await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM email_outbox`)[0]!.n;
-    expect(after).toBe(before);
+    expect(await mine()).toBe(before);
   });
 });
