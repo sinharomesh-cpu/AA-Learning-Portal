@@ -1,0 +1,106 @@
+# M2 (PO-26): apply database migrations to the TEST database from GitHub Actions instead of the Vercel build.
+# IMPLEMENTATION PREPARATION ONLY. NOT ACTIVE. Four independent locks keep it from running:
+#  1. It can only be started by hand (workflow_dispatch), and only once this file is on main (PR not merged).
+#  2. Both jobs require the repository variable AA_M2_MIGRATE_ENABLED = 'true' (not set; setting it is a
+#     separate PO approval).
+#  3. The apply job uses the protected environment aa-pro-test-migrations (required reviewer: the PO, prevent
+#     self-review, main only). The environment does not exist yet; creating it is a separate approval.
+#  4. The credential secret MIGRATION_DATABASE_URL does not exist; creating it (a dedicated migration
+#     credential, never in Vercel) is a separate approval. Runtime and migration permissions stay separate.
+# Checks before anything is applied: main only, the exact approved commit SHA, the exact approved manifest
+# SHA-256 of db/migrations (file names + checksums), a read-only plan that verifies every applied checksum
+# (including 0033), then serial apply under the migration advisory lock, a read-only plan after apply, and finally
+# ANALYZE (PO-37 Option A) only when all of that succeeded.
+name: migrate-test-db
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Full commit SHA on main that the PO approved'
+        required: true
+      expected_manifest_sha:
+        description: 'manifest-sha256 printed by `node scripts/db-migrate.mjs --list-files` for that commit'
+        required: true
+permissions:
+  contents: read
+env:
+  NPM_VERSION: '11.20.0' # same as ci.yml
+concurrency:
+  group: migrate-test-db # one migration run at a time; never cancelled half-way
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: vars.AA_M2_MIGRATE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse unless main and the approved commit
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          test "$REF" = "refs/heads/main"
+          test "$SHA" = "$EXPECTED_SHA"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Migration files and checksums (no database access); refuse unless the approved manifest
+        shell: bash
+        env:
+          EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha }}
+        run: |
+          node scripts/db-migrate.mjs --list-files | tee manifest.txt
+          test "$(tail -n 1 manifest.txt)" = "manifest-sha256 $EXPECTED_MANIFEST_SHA"
+      - run: node scripts/check-migration-credential.mjs
+  apply:
+    needs: plan
+    if: vars.AA_M2_MIGRATE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: aa-pro-test-migrations
+    steps:
+      - name: Refuse unless main and the approved commit (again, after the review)
+        env:
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          test "$REF" = "refs/heads/main"
+          test "$SHA" = "$EXPECTED_SHA"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - run: npx -y npm@${NPM_VERSION} ci --no-audit
+      - name: Read-only plan against TEST (verifies every applied checksum)
+        env:
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha }}
+        run: node scripts/db-migrate.mjs --plan --expect-manifest-sha "$EXPECTED_MANIFEST_SHA"
+      - name: Apply (serial, advisory lock, one transaction)
+        env:
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha }}
+        run: node scripts/db-migrate.mjs --expect-manifest-sha "$EXPECTED_MANIFEST_SHA"
+      - name: Read-only plan after apply (expects nothing pending)
+        env:
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha }}
+        # bash with pipefail (explicit shell): a failure of node is never hidden by tee.
+        shell: bash
+        run: node scripts/db-migrate.mjs --plan --expect-manifest-sha "$EXPECTED_MANIFEST_SHA" | tee plan-after.txt && grep -qx 'Database is up to date.' plan-after.txt
+      # PO-37 Option A (approved 30 Dec 2026): refresh planner statistics as the LAST step. It runs only if every
+      # step above succeeded (the default success() condition; never always()), re-checks the read-only plan and the
+      # approved manifest itself, and refuses if anything is pending. It never writes schema_migrations. A failure
+      # here fails the job but cannot undo or reorder the committed migrations; re-running the job is safe (apply is
+      # then a no-op and ANALYZE repeats). See docs/deployment/M2_migration_workflow.md.
+      - name: Refresh planner statistics after a successful apply (ANALYZE)
+        env:
+          DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+          EXPECTED_MANIFEST_SHA: ${{ inputs.expected_manifest_sha }}
+        shell: bash
+        run: node scripts/db-analyze.mjs --expect-manifest-sha "$EXPECTED_MANIFEST_SHA" | tee analyze-after.json
