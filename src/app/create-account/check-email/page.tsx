@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { HEAD, SHELL } from '@/components/ui/styles';
+import { HEAD, HEAD_ROUND, SHELL } from '@/components/ui/styles';
 import { BackToHome } from '@/components/BackToHome';
 import { LinkButton } from '@/components/Button';
 import { FormMessage } from '@/components/forms/FormMessage';
@@ -21,7 +21,7 @@ export default async function CheckEmailPage({
       <main className="mx-auto flex max-w-[640px] flex-col gap-6 px-4 py-10">
         <Wordmark size={32} href="/" />
         <section className={SHELL}>
-          <div className={HEAD}>
+          <div className={`${HEAD} ${HEAD_ROUND}`}>
             <h1 id="page-title" className="font-headline text-[28px] font-bold leading-9">
               Check your email
             </h1>

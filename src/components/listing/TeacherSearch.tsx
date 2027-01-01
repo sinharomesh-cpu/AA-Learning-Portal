@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type ReactNode, useEffect, useId, useRef, useState, useTransition } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { SUBJECT_IDS, SUBJECTS } from '@/fixtures/subjects';
 import { cx } from '@/lib/cx';
@@ -52,9 +52,23 @@ export function FilterPopover({
   variant?: 'pill' | 'sort';
 }) {
   const [open, setOpen] = useState(false);
+  // D-1 (1 Jan 2027): sideways shift that keeps the open panel inside the window (e.g. a pill near the right
+  // edge of a 390 px phone screen), measured once each time the panel opens.
+  const [shift, setShift] = useState(0);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  useLayoutEffect(() => {
+    if (!open || !panel.current) {
+      setShift(0);
+      return;
+    }
+    const r = panel.current.getBoundingClientRect();
+    const room = document.documentElement.clientWidth - 8;
+    let dx = r.right > room ? room - r.right : 0;
+    if (r.left + dx < 8) dx = 8 - r.left;
+    setShift(dx);
+  }, [open]);
   const close = (focus = true) => {
     setOpen(false);
     if (focus) button.current?.focus();
@@ -130,6 +144,7 @@ export function FilterPopover({
           }}
           role="group"
           aria-label={label}
+          style={shift ? { transform: `translateX(${shift}px)` } : undefined}
           className={cx(
             'absolute top-[62px] z-30 flex flex-col gap-3 rounded-[20px] border border-card-border bg-surface-container-lowest p-3.5 shadow-[0_20px_48px_-12px_rgba(19,27,46,.28)]',
             wide ? 'w-[300px]' : 'w-[260px]',

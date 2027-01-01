@@ -9,6 +9,7 @@ import { SelectField } from '@/components/ui/SelectField';
 import { INPUT, INPUT_FIT } from '@/components/ui/styles';
 import { SUBJECTS, type SubjectId } from '@/fixtures/subjects';
 import { fromFileName } from '@/lib/bookChapters';
+import { BOOK_TITLE_HINT, bookOptionLabel } from '@/lib/bookLabels';
 import { cx } from '@/lib/cx';
 import { FILE_MAX_BYTES, formatFileSize } from '@/lib/filePieces';
 import { openPdf } from '@/lib/pdfClient';
@@ -359,7 +360,7 @@ export function ChaptersForm({
           value={bookId}
           onChange={setBookId}
           options={[
-            ...books.map((b) => [b.id, `${b.title} · ${b.numbers.length} chapters`] as const),
+            ...books.map((b) => [b.id, bookOptionLabel(b.title, b.numbers.length)] as const),
             ['new', 'Start a new book'] as const,
           ]}
           hint="Only books made of separate chapters are listed; a complete-book PDF can't be added to them."
@@ -379,8 +380,12 @@ export function ChaptersForm({
                 className={cx(INPUT, 'min-h-12')}
                 maxLength={200}
                 value={newTitle}
+                aria-describedby={`${uid}-title-hint`}
                 onChange={(e) => setNewTitle(e.target.value)}
               />
+              <span id={`${uid}-title-hint`} className="text-sm leading-5 text-on-surface-variant">
+                {BOOK_TITLE_HINT}
+              </span>
             </div>
             <SelectField
               name="subject"

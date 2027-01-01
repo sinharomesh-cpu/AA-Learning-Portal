@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { HEAD, SHELL } from '@/components/ui/styles';
+import { HEAD, HEAD_ROUND, SHELL } from '@/components/ui/styles';
 import { redirect } from 'next/navigation';
 import { Wordmark } from '@/components/Wordmark';
 import { mfaState, pendingEnrolment, startEnrolment } from '@/server/auth/mfa';
@@ -31,7 +31,7 @@ export default async function AdminVerifyPage() {
     <main className="mx-auto flex max-w-[600px] flex-col gap-6 px-4 py-10">
       <Wordmark size={28} />
       <section className={SHELL}>
-        <div className={HEAD}>
+        <div className={`${HEAD} ${HEAD_ROUND}`}>
           <h1 id="page-title" className="font-headline text-[28px] font-bold leading-9">
             {enrolled ? 'Confirm it’s you' : 'Set up your security code'}
           </h1>

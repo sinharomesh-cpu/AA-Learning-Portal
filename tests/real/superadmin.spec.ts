@@ -13,6 +13,7 @@ import {
   sendTeacherProfile,
   signIn,
 } from './helpers';
+import { expectChecked, expectDropdownsReachable } from './dropdowns';
 import { bellCount, openBell, rows, signInAs } from './notificationHelpers';
 import {
   readAtOf,
@@ -1212,6 +1213,8 @@ test('PR-D4a: a visitor connects with a teacher, signs up, sends an enquiry; the
   const connectPath = new URL(d.url()).pathname;
   await expect(d.getByRole('heading', { level: 1, name: `Send an enquiry to ${teacherName}` })).toBeVisible();
   await d.getByRole('radio', { name: /A child I haven.t added yet/ }).check();
+  // D-1 (AC-08): every drop-down on the public enquiry form opens over the page at 390/820/1280 px.
+  expectChecked(await expectDropdownsReachable(d, 'public-enquiry'), 'public-enquiry');
   await choose(d, 'Grade', 'Grade 8');
   await choose(d, 'Curriculum (optional)', 'ICSE');
   await d.getByRole('button', { name: 'Send enquiry' }).click();
@@ -1328,6 +1331,8 @@ test('CR-13: a parent proposes a rate; the teacher counters; the parent accepts;
 
   // RN2: propose for the parent's own child; invalid amounts are refused with a clear message.
   await expect(v.getByRole('heading', { level: 1, name: `Propose a rate to ${teacherName}` })).toBeVisible();
+  // D-1 (AC-08): the public proposal form's drop-downs.
+  expectChecked(await expectDropdownsReachable(v, 'public-proposal'), 'public-proposal');
   await choose(v, 'Subject', 'English');
   await v.getByLabel(/Your offer/).fill('0');
   await v.getByRole('button', { name: 'Send proposal' }).click();
@@ -1553,6 +1558,8 @@ test('CR-15 A3: with the new pricing model on, a teacher offers hourly lessons a
     await pp.getByRole('region', { name: 'Hourly lessons' }).getByRole('link', { name: 'Propose a rate' }).click();
     await expect(pp.getByRole('heading', { level: 1, name: `Propose to ${teacherName}` })).toBeVisible();
     await expect(pp.getByRole('radio', { name: /Hourly lessons · Monday/ })).toBeChecked();
+    // D-1 (AC-08): the public offer form's drop-downs.
+    expectChecked(await expectDropdownsReachable(pp, 'public-offer'), 'public-offer');
     await choose(pp, 'Subject', 'Maths');
     await pp.getByLabel(/Your hourly rate offer/).fill('525');
     await expect(pp.getByText('= ₹350 a 40-minute lesson', { exact: false })).toBeVisible();
