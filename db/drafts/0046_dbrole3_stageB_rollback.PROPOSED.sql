@@ -7,7 +7,7 @@
 DROP FUNCTION aa_security.session_revoke_own_all(text, timestamptz);
 DROP FUNCTION aa_security.child_sessions_revoke(uuid, uuid, text, timestamptz);
 DROP FUNCTION aa_security.admin_revoke_child_sessions(text, uuid, timestamptz);
-DROP FUNCTION aa_security.link_request_create(text, uuid, uuid, text[], text, text, int, text, timestamptz);
+DROP FUNCTION aa_security.link_request_create(text, uuid, uuid, text[], text, text, int, text, text, timestamptz);
 DROP FUNCTION aa_security.link_set_subjects(text, uuid, text[], timestamptz);
 DROP FUNCTION aa_security.link_end_by_parent(text, uuid, timestamptz);
 DROP FUNCTION aa_security.link_accept(text, uuid, timestamptz);

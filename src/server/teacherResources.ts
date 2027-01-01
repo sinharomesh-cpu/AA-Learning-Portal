@@ -1,6 +1,7 @@
 import 'server-only';
 import { SUBJECT_IDS, type SubjectId } from '@/fixtures/subjects';
 import { RESOURCE_TYPE_LABEL, type ResourceTypeId as ResourceType } from '@/lib/resourceTypes';
+import type { UserActor } from './auth/actor';
 import { writeAudit } from './auth/audit';
 import type { Db, Sql, Tx } from './db/client';
 import { storeUploadedFile } from './files/pieces';
@@ -111,14 +112,22 @@ async function linkedIn(sql: Db, teacherId: string, subject: string, studentIds:
   return new Set(rows.map((r) => r.student_id));
 }
 
-/** CR-16 §3: each new share tells that student and each of their active parents (N-8). */
-async function insertShares(tx: Tx, resourceId: string, studentIds: string[], now: Date): Promise<void> {
-  for (const id of studentIds) {
-    const [share] = await tx<Array<{ id: string }>>`
-      INSERT INTO resource_shares (resource_id, student_id, shared_at) VALUES (${resourceId}, ${id}, ${now})
-      ON CONFLICT (resource_id, student_id) WHERE unshared_at IS NULL DO NOTHING
-      RETURNING id`;
-    if (share) await resourceShared(tx, share.id, now);
+/**
+ * CR-16 §3: each new share tells that student and each of their active parents (N-8). Stage B: each share is made by
+ * aa_security.resource_share with the teacher's session, which writes RESOURCE_SHARED for it (R-9: one row per
+ * share; a student who already has a live share gets no new share and no row).
+ */
+async function insertShares(
+  tx: Tx,
+  actor: UserActor,
+  resourceId: string,
+  studentIds: string[],
+  now: Date,
+): Promise<void> {
+  for (const id of [...studentIds].sort()) {
+    const [share] = await tx<Array<{ id: string | null }>>`
+      SELECT aa_security.resource_share(${actor.sessionToken}, ${resourceId}, ${id}, ${now}) AS id`;
+    if (share?.id) await resourceShared(tx, share.id, now);
   }
 }
 
@@ -130,10 +139,11 @@ export type ShareResult =
 /** Uploads a file and shares it in one step (board HW2). */
 export async function shareNewResource(
   sql: Sql,
-  teacherId: string,
+  actor: UserActor,
   input: ResourceDetails & { uploadId: unknown; studentIds: unknown },
   now: Date = new Date(),
 ): Promise<ShareResult> {
+  const teacherId = actor.accountId;
   if (!(await activeTeacher(sql, teacherId))) return { ok: false, reason: 'not_allowed' };
   const details = checkDetails(input);
   const students = checkStudents(input.studentIds);
@@ -155,17 +165,7 @@ export async function shareNewResource(
               ${details.resourceType}, ${now}, ${now})
       RETURNING id`;
     resourceId = row!.id;
-    await insertShares(tx, resourceId, students, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'RESOURCE_SHARED',
-        outcome: 'success',
-        actorId: teacherId,
-        details: { resourceId, subject: details.subject, students: students.length },
-      },
-      now,
-    );
+    await insertShares(tx, actor, resourceId, students, now);
     return { ok: true };
   });
   if (stored.ok) return { ok: true, resourceId, sharedWith: students };
@@ -205,11 +205,12 @@ export async function editResource(
 /** Shares an existing resource with more linked students. */
 export async function shareWithMore(
   sql: Sql,
-  teacherId: string,
+  actor: UserActor,
   resourceId: string,
   studentIds: unknown,
   now: Date = new Date(),
 ): Promise<Simple> {
+  const teacherId = actor.accountId;
   if (!(await activeTeacher(sql, teacherId))) return { ok: false, reason: 'not_allowed' };
   const own = await ownResource(sql, teacherId, resourceId);
   const students = checkStudents(studentIds);
@@ -219,17 +220,7 @@ export async function shareWithMore(
     if ((await linkedIn(tx, teacherId, own.subject, students)).size !== students.length) {
       return { ok: false, reason: 'not_linked' };
     }
-    await insertShares(tx, resourceId, students, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'RESOURCE_SHARED',
-        outcome: 'success',
-        actorId: teacherId,
-        details: { resourceId, students: students.length },
-      },
-      now,
-    );
+    await insertShares(tx, actor, resourceId, students, now);
     return { ok: true };
   });
 }
@@ -237,27 +228,17 @@ export async function shareWithMore(
 /** Stops sharing with one student; it disappears for them and their parents at once. */
 export async function unshareResource(
   sql: Sql,
-  teacherId: string,
+  actor: UserActor,
   resourceId: string,
   studentId: string,
   now: Date = new Date(),
 ): Promise<Simple> {
-  const own = await ownResource(sql, teacherId, resourceId);
+  const own = await ownResource(sql, actor.accountId, resourceId);
   if (!own || !UUID.test(studentId)) return { ok: false, reason: 'not_found' };
-  const rows = await sql`UPDATE resource_shares SET unshared_at = ${now}
-    WHERE resource_id = ${resourceId} AND student_id = ${studentId} AND unshared_at IS NULL RETURNING id`;
-  if (rows.length === 0) return { ok: false, reason: 'not_found' };
-  await writeAudit(
-    sql,
-    {
-      type: 'RESOURCE_UNSHARED',
-      outcome: 'success',
-      actorId: teacherId,
-      subjectId: studentId,
-      details: { resourceId },
-    },
-    now,
-  );
+  // Stage B: the function ends the live share and writes RESOURCE_UNSHARED for it, in one statement (R-9).
+  const [r] = await sql<Array<{ done: boolean }>>`
+    SELECT aa_security.resource_unshare(${actor.sessionToken}, ${resourceId}, ${studentId}, ${now}) AS done`;
+  if (!r?.done) return { ok: false, reason: 'not_found' };
   return { ok: true };
 }
 

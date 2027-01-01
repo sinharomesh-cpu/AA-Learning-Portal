@@ -15,7 +15,7 @@ import {
 import { listNotifications, openNotification } from '@/server/notifications/queries';
 import { runSharedSweep } from '@/server/notifications/sweep';
 import { removeTeacher } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, userActor } from './helpers';
 
 /**
  * TL-2 application layer (scope authorised 26 Oct 2026, 08:15 IST): the server functions behind
@@ -461,7 +461,7 @@ describe('TL-2 decision record: the two edge cases (owner, 26 Oct 2026, 10:37 IS
     const kept = await lessonIn(f, 10); // starts in 10 minutes: kept under OC-53 Option A
     const r1 = await ask(f, kept);
     const r2 = await ask(f, kept);
-    expect(await removeTeacher(sql, f.parent, f.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, f.parent), f.t)).toEqual({ ok: true });
     expect((await sql`SELECT 1 FROM lessons_kept WHERE lesson_id = ${kept}`).length).toBe(1);
     // Both requests are still open and still count on the parent's home.
     expect((await sql`SELECT status FROM material_requests WHERE id IN ${sql([r1, r2])}`).map((r) => r.status)).toEqual(
@@ -509,7 +509,7 @@ describe('TL-2 decision record: the two edge cases (owner, 26 Oct 2026, 10:37 IS
     // rule (OC-41) that applied before any request: the request itself added nothing.
     expect(await getBookForViewer(sql, f.t, b.id)).not.toBeNull();
     // Then the parent removes the teacher: the lesson is cancelled (OC-53: more than 30 minutes away).
-    expect(await removeTeacher(sql, f.parent, f.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, f.parent), f.t)).toEqual({ ok: true });
     expect((await sql`SELECT status FROM lessons WHERE id = ${l}`)[0]!.status).toBe('cancelled');
     // The answer stays as history ("shared" is final), but the teacher can no longer open anything.
     expect((await sql`SELECT status FROM material_requests WHERE id = ${r}`)[0]!.status).toBe('shared');
@@ -578,7 +578,7 @@ describe('independent review (27 Oct 2026): F4 to F6 and the F3 timing case', ()
     const g = await family();
     const kept = await lessonIn(g, 10);
     const rk = await ask(g, kept);
-    expect(await removeTeacher(sql, g.parent, g.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, g.parent), g.t)).toEqual({ ok: true });
     expect(await withdrawMaterialRequest(sql, g.t, rk)).toEqual({ ok: true, id: rk });
   });
 
@@ -598,7 +598,7 @@ describe('independent review (27 Oct 2026): F4 to F6 and the F3 timing case', ()
     const g = await family();
     const kept = await lessonIn(g, 10);
     await ask(g, kept);
-    expect(await removeTeacher(sql, g.parent, g.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, g.parent), g.t)).toEqual({ ok: true });
     expect((await materialRequestsFor(sql, { id: g.t, role: 'teacher' }, [kept])).get(kept)).toHaveLength(1);
   });
   // F3 (accepted limitation, owner 27 Oct 2026 18:16 IST, only once proven harmless): a parent's

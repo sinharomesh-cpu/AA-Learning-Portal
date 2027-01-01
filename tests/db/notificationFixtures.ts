@@ -7,7 +7,7 @@ import { type EnquiryInput, sendEnquiry } from '@/server/teacherEnquiries';
 import { addTeacher } from '@/server/teacherLinks';
 import { type ListingInput, previewListing, saveListing } from '@/server/teacherListings';
 import { shareNewResource } from '@/server/teacherResources';
-import { activeLink, createAdult, createChild, type Sql, uniq } from './helpers';
+import { activeLink, createAdult, createChild, type Sql, uniq, userActor } from './helpers';
 
 /**
  * Shared synthetic fixtures for the CR-16 notification tests. Every person and record is made
@@ -141,7 +141,7 @@ export async function propose(sql: Sql, t: Teacher, f: Family, now: Date, over: 
 export async function requestLink(sql: Sql, t: Teacher, f: Family, now: Date, subjects = ['maths']) {
   const r = await addTeacher(
     sql,
-    f.parent,
+    await userActor(sql, f.parent),
     { name: 'Sample', email: t.email, children: [{ childId: f.child, subjects }], baseUrl: BASE },
     now,
   );
@@ -169,7 +169,7 @@ export async function shareWorksheet(sql: Sql, t: Teacher, students: string[], n
   if (!staged.ok) throw new Error(staged.reason);
   const r = await shareNewResource(
     sql,
-    t.id,
+    await userActor(sql, t.id),
     { uploadId, title, subject: 'maths', chapter: 'Chapter 1', studentIds: students },
     now,
   );

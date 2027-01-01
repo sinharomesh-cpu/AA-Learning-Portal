@@ -87,3 +87,22 @@ export async function privilegedActor(
     FROM accounts a WHERE a.id = ${accountId}`;
   return { accountId, sessionToken };
 }
+
+/**
+ * DB-ROLE-3 Stage B: the parent or teacher acting, with a live session token (the relationship functions of 0046
+ * resolve the actor from it). Test fixture only: the session is inserted directly, valid until 2999, so it does not
+ * depend on the fixed dates a test passes; the account's credential version and status still apply, exactly as for a
+ * real session. A value that is not a UUID gets a token of no session.
+ */
+export async function userActor(sql: Sql, accountId: string): Promise<{ accountId: string; sessionToken: string }> {
+  const sessionToken = randomBytes(32).toString('base64url');
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountId)) {
+    await sql`
+      INSERT INTO sessions (id_hash, account_id, credential_version, created_at, last_seen_at, idle_expires_at,
+                            absolute_expires_at, reauthenticated_at)
+      SELECT aa_security.token_hash(${sessionToken}), id, credential_version, '2000-01-01', '2000-01-01',
+             '2999-01-01', '2999-01-01', '2000-01-01'
+      FROM accounts WHERE id = ${accountId}`;
+  }
+  return { accountId, sessionToken };
+}

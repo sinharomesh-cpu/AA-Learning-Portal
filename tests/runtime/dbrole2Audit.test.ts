@@ -491,9 +491,9 @@ describe('AX: a change cannot commit without its audit row', () => {
           !unaudited.includes(x.f) &&
           !x.body.includes('aa_security.audit(') &&
           !x.body.includes('aa_security.window_open(') &&
-          !x.body.includes('aa_security.sessions_revoke(') &&
-          // Stage B (0046): relationship functions keep the application's business audit rows (residual R-9).
-          !STAGE_B_RELATIONSHIP.includes(x.f),
+          // Stage B (0046) with R-9 Option A: the relationship functions write their own business rows, so no
+          // Stage B function is exempt here any more.
+          !x.body.includes('aa_security.sessions_revoke('),
       )
       .map((x) => x.f);
     expect(missing).toEqual([]);
@@ -505,20 +505,6 @@ describe('AX: a change cannot commit without its audit row', () => {
     ).toEqual([...unaudited].sort());
   });
 });
-
-/** Stage B (0046): actor-bound relationship functions; their LINK_* / MEETING_LINKS_* / RESOURCE_* rows stay in the app. */
-const STAGE_B_RELATIONSHIP = [
-  'link_request_create',
-  'link_set_subjects',
-  'link_end_by_parent',
-  'link_accept',
-  'link_decline',
-  'link_system_step',
-  'meeting_permission_grant',
-  'meeting_permission_withdraw',
-  'resource_share',
-  'resource_unshare',
-];
 
 describe('AI: audit rows cannot be removed, altered or forged through the protected path', () => {
   it('AI-01 the runtime cannot UPDATE, DELETE or TRUNCATE audit rows, nor call the audit helper', async () => {

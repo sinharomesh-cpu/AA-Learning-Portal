@@ -19,7 +19,7 @@ import {
 import { actionLabel, loadViewer, mayStillSee, type StoredNotification } from '@/server/notifications/access';
 import { getPublicListing } from '@/server/publicListings';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
+import { activeLink, createAdult, createChild, privilegedActor, testDb, uniq, userActor } from './helpers';
 
 /**
  * CR-17 PR 2: lesson booking from the server side, on the throw-away database (synthetic data
@@ -665,12 +665,14 @@ describe('PR 2: AA Pro closes (D3A-13, D3A-24)', () => {
     const f = await family();
     const a = await asked(f, at(0));
     await answerLesson(sql, f.t, a, 'accept');
-    expect(await removeTeacher(sql, f.parent, f.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, f.parent), f.t)).toEqual({ ok: true });
     expect(await row(a)).toMatchObject({ status: 'cancelled', closed_by: 'aa_pro', close_reason: 'link_ended' });
     const g = await family();
     await sql`UPDATE teacher_student_links SET subjects = ${['maths', 'science']} WHERE student_id = ${g.child}`;
     const b = await asked(g, at(0));
-    const r = await updateTeacherLinks(sql, g.parent, g.t, [{ childId: g.child, subjects: ['science'] }]);
+    const r = await updateTeacherLinks(sql, await userActor(sql, g.parent), g.t, [
+      { childId: g.child, subjects: ['science'] },
+    ]);
     expect(r.ok).toBe(true);
     expect(await row(b)).toMatchObject({ status: 'declined', closed_by: 'aa_pro', close_reason: 'link_ended' });
   });

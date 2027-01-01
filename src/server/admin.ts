@@ -599,10 +599,7 @@ export async function decideTeacher(
     await tx`UPDATE teacher_profiles SET approval_status = ${approval}, decided_by = ${actorId}, decided_at = ${now},
                     decision_note = ${note}
              WHERE account_id = ${teacherId}`;
-    if (input.decision === 'approve') {
-      // OC-36, OC-75: waiting links start, limited to the subjects just approved; parents are told.
-      await revalidateTeacherLinks(tx, teacherId, { activate: true, baseUrl: input.baseUrl }, now);
-    } else if (input.decision === 'reject') {
+    if (input.decision === 'reject') {
       for (const parent of await parentsToTellOfRejection(tx, teacherId)) {
         await queueEmail(tx, {
           to: parent.email,
@@ -614,6 +611,10 @@ export async function decideTeacher(
     }
     if (input.decision === 'approve') {
       await tx`SELECT aa_security.admin_approve_teacher(${actor.sessionToken}, ${teacherId}, ${now})`;
+      // OC-36, OC-75: waiting links start, limited to the subjects just approved; parents are told. Stage B: after
+      // the account is active, because aa_security.link_system_step sends a request only to an active, approved
+      // teacher (same transaction as before, so nothing is visible in between).
+      await revalidateTeacherLinks(tx, teacherId, { activate: true, baseUrl: input.baseUrl }, now);
       if (t.has_password) {
         await queueEmail(tx, {
           to: t.email,

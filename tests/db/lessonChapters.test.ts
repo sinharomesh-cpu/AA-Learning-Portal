@@ -10,7 +10,7 @@ import {
   withdrawLesson,
 } from '@/server/lessons';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, userActor } from './helpers';
 
 /**
  * TL-1 (owner, 25 Oct 2026, 21:18 IST; D-TLS-6, -7, -10, -15, -19) and migration 0032: a parent
@@ -458,13 +458,13 @@ describe('TL-1: who sees the chapters (D-TLS-10, D-TLS-19)', () => {
     const f = await family();
     const b = await book(f.parent, f.child);
     const id = await asked(f, at(0), { chapterIds: [b.chapters[0]] });
-    await updateTeacherLinks(sql, f.parent, f.t, [{ childId: f.child, subjects: ['science'] }]);
+    await updateTeacherLinks(sql, await userActor(sql, f.parent), f.t, [{ childId: f.child, subjects: ['science'] }]);
     const [l] = await sql<
       { status: string; close_reason: string }[]
     >`SELECT status, close_reason FROM lessons WHERE id = ${id}`;
     expect(l).toEqual({ status: 'declined', close_reason: 'link_ended' });
     expect(await rowsOf(id)).toHaveLength(1);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     expect((await lessonsForTeacher(sql, f.t)).some((x) => x.id === id)).toBe(false);
   });
 });

@@ -12,7 +12,7 @@ import { acceptLinkRequest, addTeacher, declineLinkRequest, expireLinkRequests }
 import { expireRateNegotiations } from '@/server/rateNegotiations';
 import { listResourcesForStudent } from '@/server/teacherResources';
 import { LESSON_NOTIFICATION_TYPES } from '@/server/lessons';
-import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
+import { createAdult, createChild, privilegedActor, testDb, uniq, userActor } from './helpers';
 import {
   BASE,
   DAY,
@@ -99,7 +99,7 @@ describe('§3 events: one notification per authorised recipient (AC-17, AC-18, A
     expect(rows[0]).toMatchObject({ kind: 'action', type: 'link_request_received', href: '/teacher/students' });
     expect(rows[0]!.title).toBe(`${f.parentFirst} asked you to teach a Grade 5 child`);
     expect(JSON.stringify(rows)).not.toContain(f.childName);
-    expect(await acceptLinkRequest(sql, t.id, l1, BASE, at(1))).toMatchObject({ ok: true });
+    expect(await acceptLinkRequest(sql, await userActor(sql, t.id), l1, BASE, at(1))).toMatchObject({ ok: true });
     rows = await notesFor(sql, l1);
     expect(rows.map((r) => [r.recipient_id, r.type])).toEqual([
       [t.id, 'link_request_received'],
@@ -108,7 +108,9 @@ describe('§3 events: one notification per authorised recipient (AC-17, AC-18, A
 
     const g = await family(sql);
     const l2 = await requestLink(sql, t, g, T0);
-    expect(await declineLinkRequest(sql, t.id, l2, { reason: 'no_time' }, BASE, at(1))).toEqual({ ok: true });
+    expect(await declineLinkRequest(sql, await userActor(sql, t.id), l2, { reason: 'no_time' }, BASE, at(1))).toEqual({
+      ok: true,
+    });
     expect((await notesFor(sql, l2)).find((r) => r.recipient_id === g.parent)?.type).toBe('link_request_declined');
 
     const h = await family(sql);
@@ -127,7 +129,7 @@ describe('§3 events: one notification per authorised recipient (AC-17, AC-18, A
     expect(
       await addTeacher(
         sql,
-        f.parent,
+        await userActor(sql, f.parent),
         { name: 'Held Sample', email, children: [{ childId: f.child, subjects: ['maths'] }], baseUrl: BASE },
         T0,
       ),
@@ -415,7 +417,7 @@ describe('channels (AC-52, AC-51)', () => {
     const e = await enquire(sql, t, f, T0);
     await answerEnquiry(sql, t.id, e, 'accept', '', BASE, at(1));
     const l = await requestLink(sql, t, f, T0, ['english']);
-    await acceptLinkRequest(sql, t.id, l, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), l, BASE, at(1));
     const r = await propose(sql, t, f, T0);
     await expireRateNegotiations(sql, at(15), { teacherId: t.id });
     expect((await emailsTo(sql, t.email)).map((m) => [m.template, m.dedupe_key])).toEqual(

@@ -15,7 +15,16 @@ import { noteLessonReminders } from '@/server/lessonReminders';
 import { allowMeetingLinks, joinTarget, setMeetingLink, stopMeetingLinks } from '@/server/meetingLinks';
 import { loadViewer, mayStillSee, type StoredNotification } from '@/server/notifications/access';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, migrationsBefore, testDb, uniq, privilegedActor } from './helpers';
+import {
+  activeLink,
+  createAdult,
+  createChild,
+  migrationsBefore,
+  privilegedActor,
+  testDb,
+  uniq,
+  userActor,
+} from './helpers';
 
 /**
  * OC-53 Option A (owner, 25 Oct 2026, 00:05 IST) and migration 0031 (M3, draft): when a parent
@@ -125,8 +134,8 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
     const g = await family(); // just over 30 minutes, another family and teacher
     const justOver = await lessonIn(g, 31);
 
-    expect(await removeTeacher(sql, f.parent, f.t)).toEqual({ ok: true });
-    expect(await removeTeacher(sql, g.parent, g.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, f.parent), f.t)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, g.parent), g.t)).toEqual({ ok: true });
 
     for (const id of [soon, edge, running]) {
       expect(await row(id)).toMatchObject({ status: 'confirmed', closed_by: null });
@@ -157,7 +166,7 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
   it('a kept lesson stays on every schedule; the teacher can record its outcome after it ends', async () => {
     const f = await family();
     const soon = await lessonIn(f, 15);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     expect((await lessonsForTeacher(sql, f.t)).map((l) => [l.id, l.kept])).toEqual([[soon, true]]);
     expect((await lessonsForParent(sql, f.parent)).find((l) => l.id === soon)?.kept).toBe(true);
     expect((await lessonsForStudent(sql, f.child)).map((l) => l.id)).toEqual([soon]);
@@ -175,7 +184,7 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
   it('the sweep never cancels a kept lesson; deactivating the teacher still does (D3A-13)', async () => {
     const f = await family();
     const soon = await lessonIn(f, 10);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     await lessonMaintenance(sql);
     expect((await row(soon)).status).toBe('confirmed');
     const owner = await createAdult(sql, 'superadmin');
@@ -200,7 +209,7 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
     const scienceSoon = await lessonIn(f, -1, 'science');
     const siblingSoon = await lessonIn({ ...f, child: sibling }, 40);
     const otherSoon = await lessonIn(other, 10);
-    const r = await updateTeacherLinks(sql, f.parent, f.t, [
+    const r = await updateTeacherLinks(sql, await userActor(sql, f.parent), f.t, [
       { childId: f.child, subjects: ['science'] },
       { childId: sibling, subjects: ['maths'] },
     ]);
@@ -241,7 +250,7 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
                WHERE teacher_id = ${f.t} AND student_id = ${d}`;
     });
 
-    const r = await updateTeacherLinks(sql, f.parent, f.t, [
+    const r = await updateTeacherLinks(sql, await userActor(sql, f.parent), f.t, [
       { childId: f.child, subjects: ['science'] }, // maths unticked
       { childId: c, subjects: ['maths'] }, // unchanged; B left out
     ]);
@@ -280,7 +289,7 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
       await tx`UPDATE teacher_student_links SET status = 'removed', removed_at = now()
                WHERE teacher_id = ${f.t} AND student_id = ${d}`;
     });
-    await updateTeacherLinks(sql, f.parent, f.t, [{ childId: f.child, subjects: ['maths'] }]); // science unticked
+    await updateTeacherLinks(sql, await userActor(sql, f.parent), f.t, [{ childId: f.child, subjects: ['maths'] }]); // science unticked
     expect(await kept(aScienceSoon)).toMatchObject({ kept_by: f.parent });
     expect(await kept(dStale)).toBeUndefined();
     expect(await row(dStale)).toMatchObject({ status: 'cancelled', close_reason: 'link_ended' });
@@ -296,7 +305,7 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
                       now() + interval '48 hours', 'requested', 'INR', 60000, 30000, 'listed'
                FROM (SELECT date_trunc('minute', now()) + interval '3 days' AS s) x`;
     });
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     const rows = await sql`SELECT status, close_reason FROM lessons WHERE student_id = ${f.child}`;
     expect(rows).toEqual([{ status: 'declined', close_reason: 'link_ended' }]);
   });
@@ -306,11 +315,11 @@ describe('OC-53 Option A: the parent removes the teacher', () => {
 describe('OC-53: meeting links for a kept lesson (explicit, lesson-scoped permission)', () => {
   it('permission live at removal: carried to the kept lesson only; Join works for its own people only', async () => {
     const f = await family();
-    expect(await allowMeetingLinks(sql, f.parent, f.t, f.child)).toEqual({ ok: true });
+    expect(await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child)).toEqual({ ok: true });
     const soon = await lessonIn(f, 8); // Join opens 10 minutes before: open now
     await setMeetingLink(sql, f.t, soon, LINK);
     const later = await lessonIn(f, 90);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     expect(await kept(soon)).toMatchObject({ links_carried: true });
     expect((await row(later)).status).toBe('cancelled');
     // The general permission is withdrawn (D3A-1 rule 3 unchanged): no other lesson can use it.
@@ -347,11 +356,11 @@ describe('OC-53: meeting links for a kept lesson (explicit, lesson-scoped permis
     for (const how of ['never', 'withdrawn'] as const) {
       const f = await family();
       if (how === 'withdrawn') {
-        await allowMeetingLinks(sql, f.parent, f.t, f.child);
-        await stopMeetingLinks(sql, f.parent2, f.t, f.child);
+        await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
+        await stopMeetingLinks(sql, await userActor(sql, f.parent2), f.t, f.child);
       }
       const soon = await lessonIn(f, 8);
-      await removeTeacher(sql, f.parent, f.t);
+      await removeTeacher(sql, await userActor(sql, f.parent), f.t);
       expect(await kept(soon)).toMatchObject({ links_carried: false });
       expect(await setMeetingLink(sql, f.t, soon, LINK)).toEqual({ ok: false, reason: 'not_allowed' });
       expect(await joinTarget(sql, { id: f.child, role: 'student' }, soon)).toEqual({
@@ -364,9 +373,9 @@ describe('OC-53: meeting links for a kept lesson (explicit, lesson-scoped permis
 
   it('unticking a subject keeps the (still live) permission for the kept lesson', async () => {
     const f = await family();
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     const soon = await lessonIn(f, 12, 'science');
-    await updateTeacherLinks(sql, f.parent, f.t, [{ childId: f.child, subjects: ['maths'] }]);
+    await updateTeacherLinks(sql, await userActor(sql, f.parent), f.t, [{ childId: f.child, subjects: ['maths'] }]);
     expect(await kept(soon)).toMatchObject({ links_carried: true });
     expect(await setMeetingLink(sql, f.t, soon, LINK)).toEqual({ ok: true, changed: true });
   });
@@ -374,7 +383,7 @@ describe('OC-53: meeting links for a kept lesson (explicit, lesson-scoped permis
   it('the teacher’s reminder and notification access follow the kept lesson', async () => {
     const f = await family();
     const soon = await lessonIn(f, 12);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     const viewer = await loadViewer(sql, f.t);
     expect(await noteLessonReminders(sql, viewer)).toBe(1);
     const [n] = await sql<StoredNotification[]>`
@@ -407,14 +416,14 @@ describe('M3 (0031) database rules: the second line of defence', () => {
   it('refuses a meeting link on a kept lesson without a carried permission, or from another teacher', async () => {
     const f = await family();
     const soon = await lessonIn(f, 10);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     const link = (by: string) =>
       sql`INSERT INTO lesson_meeting_links (lesson_id, url, set_by) VALUES (${soon}, ${LINK}, ${by})`;
     expect(await code(link(f.t))).toBe('23514'); // nothing carried
     const g = await family();
-    await allowMeetingLinks(sql, g.parent, g.t, g.child);
+    await allowMeetingLinks(sql, await userActor(sql, g.parent), g.t, g.child);
     const gSoon = await lessonIn(g, 10);
-    await removeTeacher(sql, g.parent, g.t);
+    await removeTeacher(sql, await userActor(sql, g.parent), g.t);
     const otherTeacher = await teacher('Mr Iyer');
     expect(
       await code(

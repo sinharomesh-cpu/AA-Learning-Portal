@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { DECLINE_NOTE_MAX } from '@/lib/linkRequests';
 import { db } from '@/server/db/client';
 import { siteBaseUrl } from '@/server/requestInfo';
+import type { UserActor } from '@/server/auth/actor';
 import { getRealSession } from '@/server/session';
 import { acceptLinkRequest, type AnswerRefusal, declineLinkRequest } from '@/server/teacherLinks';
 
@@ -22,10 +23,11 @@ const str = (fd: FormData, key: string) => {
   return typeof v === 'string' ? v : '';
 };
 
-async function teacherId(): Promise<string> {
+/** Stage B: the actor carries the session token, which the database functions check again (UserActor). */
+async function teacherActor(): Promise<UserActor> {
   const real = await getRealSession();
   if (!real || real.session.role !== 'teacher') redirect('/sign-in');
-  return real.session.accountId;
+  return { accountId: real.session.accountId, sessionToken: real.token };
 }
 
 const REFUSED: Record<AnswerRefusal, string> = {
@@ -39,8 +41,8 @@ const REFUSED: Record<AnswerRefusal, string> = {
 };
 
 export async function acceptRequestAction(_prev: RequestFormState, fd: FormData): Promise<RequestFormState> {
-  const id = await teacherId();
-  const r = await acceptLinkRequest(db(), id, str(fd, 'requestId'), await siteBaseUrl());
+  const actor = await teacherActor();
+  const r = await acceptLinkRequest(db(), actor, str(fd, 'requestId'), await siteBaseUrl());
   if (r.ok) {
     revalidatePath('/teacher/students');
     revalidatePath('/teacher');
@@ -51,10 +53,10 @@ export async function acceptRequestAction(_prev: RequestFormState, fd: FormData)
 }
 
 export async function declineRequestAction(_prev: RequestFormState, fd: FormData): Promise<RequestFormState> {
-  const id = await teacherId();
+  const actor = await teacherActor();
   const r = await declineLinkRequest(
     db(),
-    id,
+    actor,
     str(fd, 'requestId'),
     { reason: str(fd, 'reason'), note: str(fd, 'note') },
     await siteBaseUrl(),

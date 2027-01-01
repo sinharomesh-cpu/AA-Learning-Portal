@@ -14,7 +14,7 @@ import {
   withdrawLinkRequest,
 } from '@/server/teacherLinks';
 import { saveUsualTimes } from '@/server/teacherUsualTimes';
-import { createAdult, testDb } from './helpers';
+import { createAdult, testDb, userActor } from './helpers';
 import {
   BASE,
   DAY,
@@ -94,9 +94,24 @@ describe('AC-31: link request received (teacher)', () => {
     const t = await teacher(sql, T0, { listing: false });
     const cases: Array<[string, (f: Family, id: string) => Promise<unknown>, Date, ActionLabel]> = [
       ['requested', async () => {}, at(1), 'Needs your reply'],
-      ['accepted', (_f, id) => acceptLinkRequest(sql, t.id, id, BASE, at(1)), at(1), 'Done'],
-      ['declined', (_f, id) => declineLinkRequest(sql, t.id, id, { reason: 'no_time' }, BASE, at(1)), at(1), 'Done'],
-      ['withdrawn', (f, id) => withdrawLinkRequest(sql, f.parent, id, at(1)), at(1), 'No longer needed'],
+      [
+        'accepted',
+        async (_f, id) => acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, at(1)),
+        at(1),
+        'Done',
+      ],
+      [
+        'declined',
+        async (_f, id) => declineLinkRequest(sql, await userActor(sql, t.id), id, { reason: 'no_time' }, BASE, at(1)),
+        at(1),
+        'Done',
+      ],
+      [
+        'withdrawn',
+        async (f, id) => withdrawLinkRequest(sql, await userActor(sql, f.parent), id, at(1)),
+        at(1),
+        'No longer needed',
+      ],
       ['expired', () => expireLinkRequests(sql, at(15), { teacherId: t.id }), at(15), 'No longer needed'],
       ['requested past expiry', async () => {}, at(14), 'No longer needed'],
     ];
@@ -112,8 +127,8 @@ describe('AC-31: link request received (teacher)', () => {
     const t = await teacher(sql, T0, { listing: false });
     const f = await family(sql);
     const id = await requestLink(sql, t, f, T0);
-    await acceptLinkRequest(sql, t.id, id, BASE, at(1));
-    expect(await removeTeacher(sql, f.parent, t.id, at(2))).toEqual({ ok: true });
+    await acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, at(1));
+    expect(await removeTeacher(sql, await userActor(sql, f.parent), t.id, at(2))).toEqual({ ok: true });
     const [n] = await notesFor(sql, id);
     expect(
       await actionLabel(

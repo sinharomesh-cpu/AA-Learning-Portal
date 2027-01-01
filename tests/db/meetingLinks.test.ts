@@ -15,7 +15,7 @@ import {
   stopMeetingLinks,
 } from '@/server/meetingLinks';
 import { removeTeacher } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, userActor } from './helpers';
 
 /**
  * CR-17 PR 3 (D3A-1, D3A-8; migration 0030): parents allow a teacher's own Zoom links, the teacher
@@ -105,10 +105,16 @@ describe('PR 3: the parent allows the teacher’s meeting links (D3A-1, rules 1�
     const f = await family();
     const stranger = await createAdult(sql, 'parent');
     const other = await teacher('Mr Iyer');
-    expect(await allowMeetingLinks(sql, stranger, f.t, f.child)).toEqual({ ok: false, reason: 'not_found' });
-    expect(await allowMeetingLinks(sql, f.parent, other, f.child)).toEqual({ ok: false, reason: 'not_found' });
-    expect(await allowMeetingLinks(sql, f.parent, f.t, f.child)).toEqual({ ok: true });
-    expect(await allowMeetingLinks(sql, f.parent2, f.t, f.child)).toEqual({ ok: true }); // already allowed: no change
+    expect(await allowMeetingLinks(sql, await userActor(sql, stranger), f.t, f.child)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(await allowMeetingLinks(sql, await userActor(sql, f.parent), other, f.child)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child)).toEqual({ ok: true });
+    expect(await allowMeetingLinks(sql, await userActor(sql, f.parent2), f.t, f.child)).toEqual({ ok: true }); // already allowed: no change
     expect((await notes(f.parent2)).map((n) => [n.type, n.title])).toEqual([
       ['meeting_links_allowed', 'Anita allowed Ms Rao to use their own Zoom meetings for Kiran'],
     ]);
@@ -116,16 +122,16 @@ describe('PR 3: the parent allows the teacher’s meeting links (D3A-1, rules 1�
     expect((await meetingPermissionsForParent(sql, f.parent2)).map((p) => p.childId)).toEqual([f.child]);
     expect(await meetingPermissionsForParent(sql, stranger)).toEqual([]);
 
-    expect(await stopMeetingLinks(sql, f.parent2, f.t, f.child)).toEqual({ ok: true });
+    expect(await stopMeetingLinks(sql, await userActor(sql, f.parent2), f.t, f.child)).toEqual({ ok: true });
     expect((await notes(f.parent)).map((n) => n.type)).toEqual(['meeting_links_stopped']);
     expect(await meetingPermissionsForParent(sql, f.parent)).toEqual([]);
-    expect(await stopMeetingLinks(sql, f.parent, f.t, f.child)).toEqual({ ok: true }); // nothing to stop
+    expect(await stopMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child)).toEqual({ ok: true }); // nothing to stop
   });
 
   it('removing the teacher withdraws the permission; re-linking needs a fresh “Allow”', async () => {
     const f = await family();
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
-    await removeTeacher(sql, f.parent, f.t);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     expect(await meetingPermissionsForParent(sql, f.parent)).toEqual([]);
     await activeLink(sql, { teacher: f.t, child: f.child, parent: f.parent, subjects: ['maths'] });
     expect(await meetingPermissionsForParent(sql, f.parent)).toEqual([]);
@@ -144,7 +150,7 @@ describe('PR 3: the parent allows the teacher’s meeting links (D3A-1, rules 1�
       return r!.id;
     };
     const a = await ask(f);
-    await allowMeetingLinks(sql, g.parent, g.t, g.child);
+    await allowMeetingLinks(sql, await userActor(sql, g.parent), g.t, g.child);
     const b = await ask(g);
     expect(await answerLesson(sql, f.t, a, 'accept')).toEqual({ ok: true });
     expect(await answerLesson(sql, g.t, b, 'accept')).toEqual({ ok: true });
@@ -164,7 +170,7 @@ describe('PR 3: the teacher adds the lesson’s link', () => {
     const other = await teacher('Mr Iyer');
     const l = await lesson(f, 3 * 24 * 60);
     expect(await setMeetingLink(sql, f.t, l, LINK)).toEqual({ ok: false, reason: 'not_allowed' });
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     expect(await setMeetingLink(sql, other, l, LINK)).toEqual({ ok: false, reason: 'not_found' });
     expect(await setMeetingLink(sql, f.t, l, 'http://zoom.us/wc/join/1')).toEqual({ ok: false, reason: 'invalid' });
     const requested = await lesson(f, 5 * 24 * 60, 'requested');
@@ -184,7 +190,7 @@ describe('PR 3: the teacher adds the lesson’s link', () => {
 
   it('the link is never in a notification, a lesson list or a permission list', async () => {
     const f = await family();
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     const l = await lesson(f, 60);
     await setMeetingLink(sql, f.t, l, LINK);
     const everything = JSON.stringify([
@@ -206,7 +212,7 @@ describe('PR 3: Join Class (OC-44 window, D3A-1)', () => {
     const f = await family();
     const g = await family();
     const other = await teacher('Mr Iyer');
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     const l = await lesson(f, 5); // starts in 5 minutes: inside the 10-minute window
     expect(await joinTarget(sql, { id: f.parent, role: 'parent' }, l)).toEqual({ ok: false, reason: 'no_link' });
     await setMeetingLink(sql, f.t, l, LINK);
@@ -233,7 +239,7 @@ describe('PR 3: Join Class (OC-44 window, D3A-1)', () => {
 
   it('closed before the window and after the end; refused at once when a parent stops allowing', async () => {
     const f = await family();
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     const early = await lesson(f, 11);
     await setMeetingLink(sql, f.t, early, LINK);
     expect(await joinTarget(sql, { id: f.child, role: 'student' }, early)).toEqual({ ok: false, reason: 'not_open' });
@@ -253,10 +259,10 @@ describe('PR 3: Join Class (OC-44 window, D3A-1)', () => {
     expect(await joinTarget(sql, { id: f.child, role: 'student' }, now)).toEqual({ ok: false, reason: 'ended' });
 
     const h = await family();
-    await allowMeetingLinks(sql, h.parent, h.t, h.child);
+    await allowMeetingLinks(sql, await userActor(sql, h.parent), h.t, h.child);
     const soon = await lesson(h, 4);
     await setMeetingLink(sql, h.t, soon, LINK);
-    await stopMeetingLinks(sql, h.parent2, h.t, h.child);
+    await stopMeetingLinks(sql, await userActor(sql, h.parent2), h.t, h.child);
     for (const v of [
       { id: h.t, role: 'teacher' as const },
       { id: h.parent, role: 'parent' as const },
@@ -267,7 +273,7 @@ describe('PR 3: Join Class (OC-44 window, D3A-1)', () => {
 
   it('a cancelled lesson has no link and no Join; after the teacher is removed the teacher gets "not found"', async () => {
     const f = await family();
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     const l = await lesson(f, 3 * 24 * 60);
     await setMeetingLink(sql, f.t, l, LINK);
     await sql`UPDATE lessons SET status = 'cancelled', closed_by = 'parent', closed_by_account = ${f.parent} WHERE id = ${l}`;
@@ -285,7 +291,7 @@ describe('PR 3: Join Class (OC-44 window, D3A-1)', () => {
 describe('PR 3: deleting links 7 days after the lesson (D3A-8), with no scheduler', () => {
   it('the lesson maintenance removes links past their time and keeps the others', async () => {
     const f = await family();
-    await allowMeetingLinks(sql, f.parent, f.t, f.child);
+    await allowMeetingLinks(sql, await userActor(sql, f.parent), f.t, f.child);
     const keep = await lesson(f, 2 * 24 * 60);
     const due = await lesson(f, 3 * 24 * 60);
     await setMeetingLink(sql, f.t, keep, LINK);

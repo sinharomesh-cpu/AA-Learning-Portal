@@ -16,10 +16,12 @@
 -- System steps (expiry, sending an approved teacher's waiting requests, narrowing subjects after a subject change)
 -- take no actor: each is allowed only when the data itself requires it, so calling one early or for the wrong
 -- row changes nothing.
--- Audit: R-8 revocations write their row here. Relationship business events (LINK_*, TEACHER_LINK_*, MEETING_LINKS_*,
--- RESOURCE_*) keep their existing application rows, unchanged in type and granularity (see residual R-9 in the
--- Stage B record: a direct call with a leaked runtime credential changes a relationship only for the session's
--- own account and only as the data rules allow, but writes no business row).
+-- Audit (R-9 Option A, PO decision 1 Jan 2027): every function below writes its business audit row itself, with
+-- aa_security.audit, in the same transaction as the change: a successful change cannot commit without its row, and a
+-- failed audit insert rolls the change back. One row per relationship row changed (per link, permission or share),
+-- with the existing event types (LINK_*, TEACHER_LINK_*, MEETING_LINKS_*, RESOURCE_*). The actor is always the
+-- session's account (system steps: none); nothing is written when nothing changed. R-8 revocations also write their
+-- row here. The application no longer writes these rows (it still writes refusals, outcome 'denied').
 -- Every function: SECURITY DEFINER, fixed search_path with pg_temp last, EXECUTE revoked from PUBLIC.
 
 -- ------------------------------------------------------------------ internal helpers (no grants)
@@ -149,17 +151,21 @@ END $$;
 
 -- ================================================================== teacher links (B-1)
 /**
- * A parent asks a teacher to teach one child (parent_added) or a booking creates the request (booking). The parent is
- * the session's account and must be an active guardian of the child. 'pending' waits for AA Pro approval of a new
- * teacher; 'requested' goes to the teacher now, for p_days days (1-30).
+ * A parent asks a teacher to teach one child. The parent is the session's account and must be an active guardian of
+ * the child. 'pending' waits for AA Pro approval of a new teacher; 'requested' goes to the teacher now, for p_days
+ * days (1-30). LINK_REQUEST_SENT {request, status, newAccount, from | again} for this one request. p_context says
+ * which parent action made it (business context only; it cannot name an actor): 'email', 'new_account',
+ * 'directory', 'again' or 'change'.
  */
 CREATE FUNCTION aa_security.link_request_create(p_token text, p_teacher uuid, p_child uuid, p_subjects text[], p_source text,
-                                                p_status text, p_days int, p_message text, p_now timestamptz)
+                                                p_status text, p_days int, p_message text, p_context text, p_now timestamptz)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'parent', t); new_id uuid;
+        d jsonb;
 BEGIN
   IF NOT aa_security.guardian_ok(a, p_child) OR p_source NOT IN ('parent_added', 'booking')
-     OR p_status NOT IN ('pending', 'requested') OR p_days NOT BETWEEN 1 AND 30 THEN
+     OR p_status NOT IN ('pending', 'requested') OR p_days NOT BETWEEN 1 AND 30
+     OR p_context IS NULL OR p_context NOT IN ('email', 'new_account', 'directory', 'again', 'change') THEN
     RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
   END IF;
   INSERT INTO public.teacher_student_links (teacher_id, student_id, created_by_parent_id, source, status, subjects,
@@ -168,24 +174,39 @@ BEGIN
           CASE WHEN p_status = 'requested' THEN t END,
           CASE WHEN p_status = 'requested' THEN t + make_interval(days => p_days) END, p_message, t)
   RETURNING id INTO new_id;
+  d := jsonb_build_object('request', new_id, 'status', p_status, 'newAccount', p_context = 'new_account');
+  IF p_context IN ('directory', 'change') THEN d := d || jsonb_build_object('from', p_context); END IF;
+  IF p_context = 'again' THEN d := d || jsonb_build_object('again', true); END IF;
+  PERFORM aa_security.audit('LINK_REQUEST_SENT', 'success', a, p_teacher, d, t);
   RETURN new_id;
 END $$;
 
-/** A guardian of the link's child changes the subjects of a waiting request or an active link. */
-CREATE FUNCTION aa_security.link_set_subjects(p_token text, p_link uuid, p_subjects text[], p_now timestamptz) RETURNS void
+/**
+ * A guardian of the link's child changes the subjects of a waiting request or an active link.
+ * TEACHER_LINK_CHANGED {link, subjects, removed} when the subjects really change; a call that changes nothing writes
+ * nothing and returns false.
+ */
+CREATE FUNCTION aa_security.link_set_subjects(p_token text, p_link uuid, p_subjects text[], p_now timestamptz) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'parent', t); l record;
+        next text[];
 BEGIN
   SELECT * INTO l FROM public.teacher_student_links WHERE id = p_link FOR UPDATE;
   IF NOT FOUND OR l.status = 'removed' OR NOT aa_security.guardian_ok(a, l.student_id) THEN
     RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
   END IF;
-  UPDATE public.teacher_student_links SET subjects = p_subjects WHERE id = p_link;
+  next := ARRAY(SELECT DISTINCT s FROM unnest(p_subjects) s ORDER BY 1);
+  IF next = ARRAY(SELECT DISTINCT s FROM unnest(l.subjects) s ORDER BY 1) THEN RETURN false; END IF;
+  UPDATE public.teacher_student_links SET subjects = next WHERE id = p_link;
+  PERFORM aa_security.audit('TEACHER_LINK_CHANGED', 'success', a, l.teacher_id, jsonb_build_object(
+    'link', p_link, 'subjects', array_to_string(next, ','),
+    'removed', array_to_string(ARRAY(SELECT s FROM unnest(l.subjects) s WHERE NOT s = ANY (next) ORDER BY 1), ',')), t);
+  RETURN true;
 END $$;
 
 /**
- * A guardian ends a link: an active link is removed; a waiting request (pending or requested) is withdrawn.
- * Returns 'removed' or 'withdrawn'.
+ * A guardian ends a link: an active link is removed (TEACHER_LINK_REMOVED {link}); a waiting request (pending or
+ * requested) is withdrawn (LINK_REQUEST_WITHDRAWN {request}). Returns 'removed' or 'withdrawn'.
  */
 CREATE FUNCTION aa_security.link_end_by_parent(p_token text, p_link uuid, p_now timestamptz) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -197,13 +218,18 @@ BEGIN
   END IF;
   IF l.status = 'active' THEN
     UPDATE public.teacher_student_links SET status = 'removed', removed_at = t WHERE id = p_link;
+    PERFORM aa_security.audit('TEACHER_LINK_REMOVED', 'success', a, l.teacher_id, jsonb_build_object('link', p_link), t);
     RETURN 'removed';
   END IF;
   UPDATE public.teacher_student_links SET status = 'removed', removed_at = t, ended_as = 'withdrawn' WHERE id = p_link;
+  PERFORM aa_security.audit('LINK_REQUEST_WITHDRAWN', 'success', a, l.teacher_id, jsonb_build_object('request', p_link), t);
   RETURN 'withdrawn';
 END $$;
 
-/** The named teacher accepts a request waiting for them, before it expires. Access starts for those subjects only. */
+/**
+ * The named teacher accepts a request waiting for them, before it expires. Access starts for those subjects only.
+ * LINK_REQUEST_ACCEPTED {request, subjects}, subject the child.
+ */
 CREATE FUNCTION aa_security.link_accept(p_token text, p_link uuid, p_now timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'teacher', t); l record;
@@ -213,10 +239,15 @@ BEGIN
     RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
   END IF;
   UPDATE public.teacher_student_links SET status = 'active', answered_at = t WHERE id = p_link;
+  PERFORM aa_security.audit('LINK_REQUEST_ACCEPTED', 'success', a, l.student_id,
+    jsonb_build_object('request', p_link, 'subjects', array_to_string(l.subjects, ',')), t);
   RETURN l.student_id;
 END $$;
 
-/** The named teacher declines a request waiting for them, with a reason (the note is optional). */
+/**
+ * The named teacher declines a request waiting for them, with a reason (the note is optional).
+ * LINK_REQUEST_DECLINED {request, reason}, subject the child; the free-text note is never audited (FR-038.12).
+ */
 CREATE FUNCTION aa_security.link_decline(p_token text, p_link uuid, p_reason text, p_note text, p_now timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'teacher', t); l record;
@@ -228,25 +259,34 @@ BEGIN
   UPDATE public.teacher_student_links
      SET status = 'removed', removed_at = t, answered_at = t, ended_as = 'declined', decline_reason = p_reason, decline_note = p_note
    WHERE id = p_link;
+  PERFORM aa_security.audit('LINK_REQUEST_DECLINED', 'success', a, l.student_id,
+    jsonb_build_object('request', p_link, 'reason', p_reason), t);
   RETURN l.student_id;
 END $$;
 
 /**
  * System steps on one link, allowed only when the data requires them (no actor; a call that the data does not
- * require changes nothing and returns false):
- *   expire   a request waiting for the teacher whose expiry time has passed
+ * require changes nothing, writes nothing and returns false):
+ *   expire   a request waiting for the teacher whose expiry time has passed; it ends at its expiry time
+ *            (LINK_REQUEST_EXPIRED {request})
  *   send     a request waiting for AA Pro approval, once the teacher is active and approved (p_days 1-30)
- *   narrow   an open link keeps only the subjects the teacher is approved for; ends it when none remain
+ *            (LINK_REQUEST_SENT {request, status 'requested', onApproval})
+ *   narrow   an open link keeps only the subjects the teacher is approved for (TEACHER_LINK_SUBJECTS_REDUCED
+ *            {link, removed}); ends it when none remain (TEACHER_LINK_ENDED_SUBJECTS {link})
  */
 CREATE FUNCTION aa_security.link_system_step(p_link uuid, p_step text, p_days int, p_now timestamptz) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); l record; teaches text[]; keep text[];
 BEGIN
+  IF p_step IS NULL OR p_step NOT IN ('expire', 'send', 'narrow') THEN
+    RAISE EXCEPTION 'invalid step' USING ERRCODE = '22023';
+  END IF;
   SELECT * INTO l FROM public.teacher_student_links WHERE id = p_link FOR UPDATE;
   IF NOT FOUND OR l.status = 'removed' THEN RETURN false; END IF;
   IF p_step = 'expire' THEN
     IF l.status <> 'requested' OR l.expires_at > t THEN RETURN false; END IF;
-    UPDATE public.teacher_student_links SET status = 'removed', removed_at = t, ended_as = 'expired' WHERE id = p_link;
+    UPDATE public.teacher_student_links SET status = 'removed', removed_at = l.expires_at, ended_as = 'expired' WHERE id = p_link;
+    PERFORM aa_security.audit('LINK_REQUEST_EXPIRED', 'success', NULL, l.teacher_id, jsonb_build_object('request', p_link), t);
     RETURN true;
   ELSIF p_step = 'send' THEN
     IF l.status <> 'pending' OR p_days NOT BETWEEN 1 AND 30 OR NOT EXISTS (
@@ -256,23 +296,30 @@ BEGIN
     END IF;
     UPDATE public.teacher_student_links SET status = 'requested', requested_at = t, expires_at = t + make_interval(days => p_days)
      WHERE id = p_link;
-    RETURN true;
-  ELSIF p_step = 'narrow' THEN
-    SELECT tp.subjects INTO teaches FROM public.teacher_profiles tp WHERE tp.account_id = l.teacher_id AND tp.approval_status = 'approved';
-    keep := ARRAY(SELECT s FROM unnest(l.subjects) s WHERE s = ANY (COALESCE(teaches, '{}')));
-    IF cardinality(keep) = cardinality(l.subjects) THEN RETURN false; END IF;
-    IF cardinality(keep) = 0 THEN
-      UPDATE public.teacher_student_links SET status = 'removed', removed_at = t WHERE id = p_link;
-    ELSE
-      UPDATE public.teacher_student_links SET subjects = keep WHERE id = p_link;
-    END IF;
+    PERFORM aa_security.audit('LINK_REQUEST_SENT', 'success', NULL, l.teacher_id,
+      jsonb_build_object('request', p_link, 'status', 'requested', 'onApproval', true), t);
     RETURN true;
   END IF;
-  RAISE EXCEPTION 'invalid step' USING ERRCODE = '22023';
+  -- narrow
+  SELECT tp.subjects INTO teaches FROM public.teacher_profiles tp WHERE tp.account_id = l.teacher_id AND tp.approval_status = 'approved';
+  keep := ARRAY(SELECT s FROM unnest(l.subjects) s WHERE s = ANY (COALESCE(teaches, '{}')));
+  IF cardinality(keep) = cardinality(l.subjects) THEN RETURN false; END IF;
+  IF cardinality(keep) = 0 THEN
+    UPDATE public.teacher_student_links SET status = 'removed', removed_at = t WHERE id = p_link;
+    PERFORM aa_security.audit('TEACHER_LINK_ENDED_SUBJECTS', 'success', NULL, l.teacher_id, jsonb_build_object('link', p_link), t);
+  ELSE
+    UPDATE public.teacher_student_links SET subjects = keep WHERE id = p_link;
+    PERFORM aa_security.audit('TEACHER_LINK_SUBJECTS_REDUCED', 'success', NULL, l.teacher_id, jsonb_build_object(
+      'link', p_link, 'removed', array_to_string(ARRAY(SELECT s FROM unnest(l.subjects) s WHERE NOT s = ANY (keep)), ',')), t);
+  END IF;
+  RETURN true;
 END $$;
 
 -- ================================================================== meeting-link permissions (B-3)
-/** A guardian allows a linked teacher to set meeting links for the child. granted_by is the session's parent. */
+/**
+ * A guardian allows a linked teacher to set meeting links for the child. granted_by is the session's parent.
+ * MEETING_LINKS_ALLOWED {permission}, subject the child.
+ */
 CREATE FUNCTION aa_security.meeting_permission_grant(p_token text, p_teacher uuid, p_child uuid, p_now timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'parent', t); new_id uuid;
@@ -280,10 +327,14 @@ BEGIN
   IF NOT aa_security.guardian_ok(a, p_child) THEN RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501'; END IF;
   INSERT INTO public.meeting_link_permissions (teacher_id, student_id, granted_by) VALUES (p_teacher, p_child, a)
   RETURNING id INTO new_id;
+  PERFORM aa_security.audit('MEETING_LINKS_ALLOWED', 'success', a, p_child, jsonb_build_object('permission', new_id), t);
   RETURN new_id;
 END $$;
 
-/** A guardian of the child withdraws a live permission. withdrawn_by is the session's parent. */
+/**
+ * A guardian of the child withdraws a live permission. withdrawn_by is the session's parent.
+ * MEETING_LINKS_STOPPED {permission}, subject the child; nothing is written for a permission already withdrawn.
+ */
 CREATE FUNCTION aa_security.meeting_permission_withdraw(p_token text, p_permission uuid, p_now timestamptz) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'parent', t); m record;
@@ -292,25 +343,37 @@ BEGIN
   IF NOT FOUND OR NOT aa_security.guardian_ok(a, m.student_id) THEN RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501'; END IF;
   IF m.withdrawn_at IS NOT NULL THEN RETURN false; END IF;
   UPDATE public.meeting_link_permissions SET withdrawn_how = 'parent', withdrawn_by = a WHERE id = p_permission;
+  PERFORM aa_security.audit('MEETING_LINKS_STOPPED', 'success', a, m.student_id, jsonb_build_object('permission', p_permission), t);
   RETURN true;
 END $$;
 
 -- ================================================================== resource shares
-/** The owning teacher shares an active resource with a child linked for its subject (resource_shares_linked). */
+/**
+ * The owning teacher shares an active resource with a child linked for its subject (resource_shares_linked).
+ * RESOURCE_SHARED {resourceId, share, subject}, subject the child, for a new share; an existing live share is left
+ * as it is and writes nothing (returns NULL).
+ */
 CREATE FUNCTION aa_security.resource_share(p_token text, p_resource uuid, p_child uuid, p_now timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'teacher', t); new_id uuid;
+        subj text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.teacher_resources WHERE id = p_resource AND teacher_id = a AND archived_at IS NULL) THEN
-    RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501';
-  END IF;
+  SELECT subject INTO subj FROM public.teacher_resources WHERE id = p_resource AND teacher_id = a AND archived_at IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'not allowed' USING ERRCODE = '42501'; END IF;
   INSERT INTO public.resource_shares (resource_id, student_id, shared_at) VALUES (p_resource, p_child, t)
   ON CONFLICT (resource_id, student_id) WHERE unshared_at IS NULL DO NOTHING
   RETURNING id INTO new_id;
+  IF new_id IS NOT NULL THEN
+    PERFORM aa_security.audit('RESOURCE_SHARED', 'success', a, p_child,
+      jsonb_build_object('resourceId', p_resource, 'share', new_id, 'subject', subj), t);
+  END IF;
   RETURN new_id;
 END $$;
 
-/** The owning teacher stops sharing a resource with a child. Returns whether a live share ended. */
+/**
+ * The owning teacher stops sharing a resource with a child. Returns whether a live share ended.
+ * RESOURCE_UNSHARED {resourceId}, subject the child, only when a live share ended.
+ */
 CREATE FUNCTION aa_security.resource_unshare(p_token text, p_resource uuid, p_child uuid, p_now timestamptz) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE t timestamptz := aa_security.at(p_now); a uuid := aa_security.user_actor(p_token, 'teacher', t); n int;
@@ -320,6 +383,9 @@ BEGIN
   END IF;
   UPDATE public.resource_shares SET unshared_at = t WHERE resource_id = p_resource AND student_id = p_child AND unshared_at IS NULL;
   GET DIAGNOSTICS n = ROW_COUNT;
+  IF n = 1 THEN
+    PERFORM aa_security.audit('RESOURCE_UNSHARED', 'success', a, p_child, jsonb_build_object('resourceId', p_resource), t);
+  END IF;
   RETURN n = 1;
 END $$;
 
@@ -328,7 +394,7 @@ REVOKE ALL ON FUNCTION
   aa_security.user_actor(text, text, timestamptz), aa_security.sessions_revoke(uuid, text, text, uuid, timestamptz),
   aa_security.session_revoke_own_all(text, timestamptz), aa_security.child_sessions_revoke(uuid, uuid, text, timestamptz),
   aa_security.admin_revoke_child_sessions(text, uuid, timestamptz),
-  aa_security.link_request_create(text, uuid, uuid, text[], text, text, int, text, timestamptz),
+  aa_security.link_request_create(text, uuid, uuid, text[], text, text, int, text, text, timestamptz),
   aa_security.link_set_subjects(text, uuid, text[], timestamptz), aa_security.link_end_by_parent(text, uuid, timestamptz),
   aa_security.link_accept(text, uuid, timestamptz), aa_security.link_decline(text, uuid, text, text, timestamptz),
   aa_security.link_system_step(uuid, text, int, timestamptz),
@@ -343,7 +409,7 @@ BEGIN
     GRANT EXECUTE ON FUNCTION
       aa_security.session_revoke_own_all(text, timestamptz), aa_security.child_sessions_revoke(uuid, uuid, text, timestamptz),
       aa_security.admin_revoke_child_sessions(text, uuid, timestamptz),
-      aa_security.link_request_create(text, uuid, uuid, text[], text, text, int, text, timestamptz),
+      aa_security.link_request_create(text, uuid, uuid, text[], text, text, int, text, text, timestamptz),
       aa_security.link_set_subjects(text, uuid, text[], timestamptz), aa_security.link_end_by_parent(text, uuid, timestamptz),
       aa_security.link_accept(text, uuid, timestamptz), aa_security.link_decline(text, uuid, text, text, timestamptz),
       aa_security.link_system_step(uuid, text, int, timestamptz),

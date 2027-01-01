@@ -16,7 +16,7 @@ import {
 import { acceptLinkRequest, removeTeacher, teacherMaySee } from '@/server/teacherLinks';
 import { answerEnquiry } from '@/server/teacherEnquiries';
 import { setArchived, unshareResource } from '@/server/teacherResources';
-import { createAdult, testDb, uniq, privilegedActor } from './helpers';
+import { createAdult, privilegedActor, testDb, uniq, userActor } from './helpers';
 import {
   BASE,
   DAY,
@@ -96,7 +96,7 @@ describe('AC-27 / AC-67: access ended — each of the five causes', () => {
     const t = await teacher(sql, T0);
     const f = await family(sql);
     const l = await requestLink(sql, t, f, T0);
-    await acceptLinkRequest(sql, t.id, l, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), l, BASE, at(1));
     const e = await enquire(sql, t, f, T0);
     await answerEnquiry(sql, t.id, e, 'accept', '', BASE, at(1));
     const linkNote = await noteFor(f.parent, l);
@@ -115,15 +115,15 @@ describe('AC-27 / AC-67: access ended — each of the five causes', () => {
     const t = await teacher(sql, T0, { listing: false });
     const f = await family(sql);
     const l = await requestLink(sql, t, f, T0);
-    await acceptLinkRequest(sql, t.id, l, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), l, BASE, at(1));
     const n = await noteFor(t.id, l);
     expect(await openNotification(sql, t.id, n.id, at(1))).toEqual({ ok: true, href: '/teacher/students' });
     // A second accepted request gives an unread notification for the removal case.
     const g = await family(sql);
     const l2 = await requestLink(sql, t, g, T0);
-    await acceptLinkRequest(sql, t.id, l2, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), l2, BASE, at(1));
     const n2 = await noteFor(t.id, l2);
-    expect(await removeTeacher(sql, g.parent, t.id, at(2))).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, g.parent), t.id, at(2))).toEqual({ ok: true });
     expect(await teacherMaySee(sql, t.id, g.child)).toBe(false);
     await expectEnded(t.id, n2.id, [n2.title, g.childName, g.child, l2]);
   });
@@ -143,7 +143,7 @@ describe('AC-27 / AC-67: access ended — each of the five causes', () => {
     await setArchived(sql, t.id, resourceId, false, at(1));
     item = (await listNotifications(sql, f.child, {}, at(1))).items.find((i) => i.id === studentNote.id)!;
     expect(item).toMatchObject({ redacted: false, title: studentNote.title, href: '/student/homework' });
-    expect(await unshareResource(sql, t.id, resourceId, f.child, at(2))).toEqual({ ok: true });
+    expect(await unshareResource(sql, await userActor(sql, t.id), resourceId, f.child, at(2))).toEqual({ ok: true });
     await expectEnded(f.child, studentNote.id, [studentNote.title, t.name, resourceId, share!.id]);
     await expectEnded(f.parent, parentNote.id, [parentNote.title, f.childName, share!.id]);
   });
@@ -176,7 +176,7 @@ describe('AC-27 / AC-67: access ended — each of the five causes', () => {
     const t = await teacher(sql, T0, { listing: false });
     const f = await family(sql);
     const l = await requestLink(sql, t, f, T0, ['maths']);
-    await acceptLinkRequest(sql, t.id, l, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), l, BASE, at(1));
     const n = await noteFor(t.id, l);
     await sql`UPDATE teacher_profiles SET pending_subjects = ${['english']}, pending_grades = ${[5]},
               change_submitted_at = ${at(1)} WHERE account_id = ${t.id}`;
@@ -191,7 +191,7 @@ describe('AC-27 / AC-67: access ended — each of the five causes', () => {
     const t = await teacher(sql, T0);
     const f = await family(sql);
     const l = await requestLink(sql, t, f, T0);
-    await acceptLinkRequest(sql, t.id, l, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), l, BASE, at(1));
     const n = await noteFor(f.parent, l);
     const shown = await listNotifications(sql, f.parent, { view: 'page' }, at(1));
     expect(shown.items.find((i) => i.id === n.id)?.redacted).toBe(false);

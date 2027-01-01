@@ -4,7 +4,7 @@ import { decideProfileChange } from '@/server/admin';
 import { saveDraft } from '@/server/conceptDiagrams';
 import { saveTeacherProfile } from '@/server/teacherProfile';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild } from './helpers';
+import { activeLink, createAdult, createChild, userActor } from './helpers';
 import {
   INDEX_ORDER,
   PHYSICAL_ORDER,
@@ -190,9 +190,16 @@ async function buildR5Family(drop?: 'maths' | 'science'): Promise<Fx> {
 }
 
 const run: Record<'T1' | 'T2' | 'A3', (p: Pg, f: Fx) => Promise<unknown>> = {
-  T1: (p: Pg, f: Fx) =>
-    updateTeacherLinks(p, f.parent, f.teacher, [{ childId: f.x, subjects: ['science', 'maths'] }], new Date(), BASE),
-  T2: (p: Pg, f: Fx) => removeTeacher(p, f.parent, f.teacher),
+  T1: async (p: Pg, f: Fx) =>
+    updateTeacherLinks(
+      p,
+      await userActor(p, f.parent),
+      f.teacher,
+      [{ childId: f.x, subjects: ['science', 'maths'] }],
+      new Date(),
+      BASE,
+    ),
+  T2: async (p: Pg, f: Fx) => removeTeacher(p, await userActor(p, f.parent), f.teacher),
   A3: (p: Pg, f: Fx) =>
     decideProfileChange(p, f.owner, f.teacher, { decision: 'approve', note: 'Fine', baseUrl: BASE }),
 };

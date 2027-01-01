@@ -13,7 +13,7 @@ import { restoreDiagram, takeDownDiagram } from '@/server/conceptDiagramOversigh
 import { removeTeacher } from '@/server/teacherLinks';
 import type { DiagramContent } from '@/lib/conceptDiagram';
 import { freshDatabase, withoutRd1, type Pg } from './concurrency';
-import { activeLink, createAdult, createChild } from './helpers';
+import { activeLink, createAdult, createChild, userActor } from './helpers';
 import { WITHOUT_RD1_DIAGRAMS } from './rd1Sql';
 
 /**
@@ -406,7 +406,7 @@ describe('Parent overview, section B: from the children’s teachers', () => {
 
   it('follows the existing rules: a publication stays after the teacher is unlinked (as for the student); a revoked guardian loses everything', async () => {
     const before = await pubs(w.p2);
-    expect((await removeTeacher(sql, w.p1, w.t2)).ok).toBe(true);
+    expect((await removeTeacher(sql, await userActor(sql, w.p1), w.t2)).ok).toBe(true);
     // Existing accepted rule (RD-1 tests): unlinking keeps the student's publication. The list shows what the student has.
     expect(await pubs(w.p2)).toEqual(before);
     const kid = (await getBookForViewer(sql, w.a, w.sci.id))!;
