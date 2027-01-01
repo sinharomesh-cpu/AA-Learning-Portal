@@ -10,7 +10,7 @@ import {
   updateStorageSettings,
 } from '@/server/files/limits';
 import { removeFile, storeFile } from '@/server/files/store';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /** OC-96: configurable storage safety limits, enforced on the server. */
 const sql = testDb();
@@ -65,7 +65,9 @@ describe('the settings', () => {
   it('only the Super Admin changes them; every change is audited', async () => {
     const owner = await createAdult(sql, 'superadmin');
     for (const who of [await createAdult(sql, 'parent'), await teacher()]) {
-      expect(await updateStorageSettings(sql, who, { file_uploads_per_day: 5 }, T0)).toEqual({
+      expect(
+        await updateStorageSettings(sql, await privilegedActor(sql, who), { file_uploads_per_day: 5 }, T0),
+      ).toEqual({
         ok: false,
         reason: 'not_allowed',
       });
@@ -73,9 +75,16 @@ describe('the settings', () => {
     const [admin] = await sql<{ id: string }[]>`
       INSERT INTO accounts (role, status, email, display_name) VALUES ('admin', 'active', ${`a-${uniq()}@example.com`}, 'A')
       RETURNING id`;
-    expect(await updateStorageSettings(sql, admin!.id, { file_uploads_per_day: 5 }, T0)).toMatchObject({ ok: false });
+    expect(
+      await updateStorageSettings(sql, await privilegedActor(sql, admin!.id), { file_uploads_per_day: 5 }, T0),
+    ).toMatchObject({ ok: false });
 
-    const r = await updateStorageSettings(sql, owner, { file_uploads_per_day: '50', file_mb_per_account: 300 }, T0);
+    const r = await updateStorageSettings(
+      sql,
+      await privilegedActor(sql, owner),
+      { file_uploads_per_day: '50', file_mb_per_account: 300 },
+      T0,
+    );
     expect(r).toMatchObject({ ok: true, settings: { file_uploads_per_day: 50, file_mb_per_account: 300 } });
     const events = await sql<Array<{ details: Record<string, unknown> }>>`
       SELECT details FROM audit_events WHERE event_type = 'STORAGE_LIMIT_CHANGED' AND occurred_at = ${T0}
@@ -89,9 +98,14 @@ describe('the settings', () => {
   it('refuses values outside the ranges, and a warning level that is not below the stop level', async () => {
     const owner = await createAdult(sql, 'superadmin');
     for (const bad of [{ file_uploads_per_day: 0 }, { file_mb_per_account: 1.5 }, { database_allowance_mb: 'lots' }]) {
-      expect(await updateStorageSettings(sql, owner, bad, T0)).toEqual({ ok: false, reason: 'invalid' });
+      expect(await updateStorageSettings(sql, await privilegedActor(sql, owner), bad, T0)).toEqual({
+        ok: false,
+        reason: 'invalid',
+      });
     }
-    expect(await updateStorageSettings(sql, owner, { storage_warn_percent: 90 }, T0)).toEqual({
+    expect(
+      await updateStorageSettings(sql, await privilegedActor(sql, owner), { storage_warn_percent: 90 }, T0),
+    ).toEqual({
       ok: false,
       reason: 'warn_not_below_stop',
     });

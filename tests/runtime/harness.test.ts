@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inject } from 'vitest';
@@ -82,7 +83,12 @@ describe('runtime-role harness (H-SELF)', () => {
 
   it('H-SELF-6 a transaction the application opens itself runs entirely as aa_runtime', async () => {
     const id = await createAdult(sql as never, 'admin');
-    const outcome = await resetAuthenticator(sql as never, id).then(
+    // A session that passed the security code just now (fixture side), so the protected reset is allowed.
+    const token = randomBytes(32).toString('base64url');
+    await sql`INSERT INTO sessions (id_hash, account_id, credential_version, idle_expires_at, absolute_expires_at, mfa_verified_at)
+              SELECT sha256(convert_to(${token}, 'UTF8')), id, credential_version, now() + interval '1 hour',
+                     now() + interval '2 hours', now() FROM accounts WHERE id = ${id}`;
+    const outcome = await resetAuthenticator(sql as never, { accountId: id, sessionToken: token }).then(
       () => 'done',
       (e: { code?: string }) => e.code,
     );

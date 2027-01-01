@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -72,6 +72,7 @@ export async function installHarness(adminUrl: string, dbName: string): Promise<
       END $f$;
       DROP EVENT TRIGGER IF EXISTS harness_rt_regrant;
       CREATE EVENT TRIGGER harness_rt_regrant ON ddl_command_end EXECUTE FUNCTION harness_rt.regrant();`);
+    if (process.env.AA_RUNTIME_F2 === 'on') await installF2(sql);
     await sql`DELETE FROM harness_rt.grants`;
     for (const [i, s] of stmts.entries()) await sql`INSERT INTO harness_rt.grants VALUES (${i}, ${s.stmt}, ${s.obj})`;
     // Schema-wide statements now; per-object ones for any objects that already exist.
@@ -83,4 +84,61 @@ export async function installHarness(adminUrl: string, dbName: string): Promise<
   } finally {
     await sql.end();
   }
+}
+
+/**
+ * F-2 coverage (BA review 29 Dec 2026 §5): with AA_RUNTIME_F2=on, the PROPOSED F-2 correction is in force in
+ * EVERY database the harness sees, not only the main one: TEMP is revoked from PUBLIC, every existing function
+ * gets the fixed search_path, and an event trigger gives it to each function as a migration creates or
+ * replaces it (CREATE OR REPLACE clears the setting, so it is re-applied each time). The end state equals
+ * running db/drafts/f2_search_path.PROPOSED.sql after the migrations; in addition every migration step runs
+ * with the correction already applied. Each database is recorded in AA_RUNTIME_F2_LOG when that is set.
+ */
+export const F2_FIX_SQL = `
+  DO $f2$
+  DECLARE f record;
+  BEGIN
+    FOR f IN
+      SELECT p.oid::regprocedure AS sig FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+      WHERE p.pronamespace = 'public'::regnamespace AND l.lanname IN ('plpgsql', 'sql') AND p.prokind IN ('f', 'p')
+        AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+        AND (p.proconfig IS NULL OR NOT EXISTS (SELECT 1 FROM unnest(p.proconfig) c WHERE c LIKE 'search_path=%'))
+    LOOP
+      EXECUTE format('ALTER FUNCTION %s SET search_path = pg_catalog, public, pg_temp', f.sig);
+    END LOOP;
+    EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database());
+  END $f2$;`;
+
+async function installF2(sql: ReturnType<typeof real>): Promise<void> {
+  await sql.unsafe(`
+    CREATE OR REPLACE FUNCTION harness_rt.f2() RETURNS event_trigger LANGUAGE plpgsql AS $f$
+    DECLARE c record;
+    BEGIN
+      FOR c IN SELECT objid FROM pg_event_trigger_ddl_commands()
+               WHERE command_tag IN ('CREATE FUNCTION', 'CREATE PROCEDURE') AND schema_name = 'public' LOOP
+        IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang
+                   WHERE p.oid = c.objid AND l.lanname IN ('plpgsql', 'sql')
+                     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+                     AND (p.proconfig IS NULL OR NOT EXISTS (SELECT 1 FROM unnest(p.proconfig) x WHERE x LIKE 'search_path=%'))) THEN
+          EXECUTE format('ALTER FUNCTION %s SET search_path = pg_catalog, public, pg_temp', c.objid::regprocedure);
+        END IF;
+      END LOOP;
+    END $f$;
+    DROP EVENT TRIGGER IF EXISTS harness_rt_f2;
+    CREATE EVENT TRIGGER harness_rt_f2 ON ddl_command_end WHEN TAG IN ('CREATE FUNCTION', 'CREATE PROCEDURE')
+      EXECUTE FUNCTION harness_rt.f2();`);
+  await sql.unsafe(F2_FIX_SQL);
+  const log = process.env.AA_RUNTIME_F2_LOG;
+  if (log) {
+    const [db] = await sql<Array<{ d: string }>>`SELECT current_database() AS d`;
+    appendFileSync(log, `${db!.d}\n`);
+  }
+}
+
+/** For test files that build their own database with a direct login: the F-2 correction when AA_RUNTIME_F2=on. */
+export async function applyF2IfOn(sql: { unsafe: (q: string) => PromiseLike<unknown> }, dbName: string): Promise<void> {
+  if (process.env.AA_RUNTIME_F2 !== 'on') return;
+  await sql.unsafe(F2_FIX_SQL);
+  const log = process.env.AA_RUNTIME_F2_LOG;
+  if (log) appendFileSync(log, `${dbName}\n`);
 }

@@ -60,6 +60,15 @@ export async function adminPermissions(sql: Db, accountId: string): Promise<Admi
  * True when the actor is the active Super Admin, or an active Admin holding `permission`.
  * `permission: 'superadmin'` means the Super Admin only.
  */
+/**
+ * The acting Admin or Super Admin (DB-ROLE-2): the account, and the raw token of its session, which the
+ * protected database functions check again (live, security code passed, role and permission).
+ */
+export interface AdminActor {
+  accountId: string;
+  sessionToken: string;
+}
+
 export async function mayAct(sql: Db, actorId: string, permission: AdminPermission | 'superadmin'): Promise<boolean> {
   if (!UUID.test(actorId)) return false;
   const [actor] = await sql<Array<{ role: string }>>`
@@ -112,10 +121,11 @@ export type CreateAdminResult =
 /** Board 66 "Add an admin": the new Admin gets a set-password link and must set up MFA. */
 export async function createAdmin(
   sql: Sql,
-  actorId: string,
+  actor: AdminActor,
   input: { name: string; email: string; permissions: string[]; baseUrl: string },
   now: Date = new Date(),
 ): Promise<CreateAdminResult> {
+  const actorId = actor.accountId;
   if (!(await mayAct(sql, actorId, 'superadmin'))) return DENIED;
   const name = cleanName(input.name);
   const email = normaliseEmail(input.email);
@@ -126,35 +136,23 @@ export async function createAdmin(
   return sql.begin(async (tx) => {
     const [taken] = await tx`SELECT 1 FROM accounts WHERE email = ${email}`;
     if (taken) return { ok: false as const, reason: 'email_taken' as const };
+    // DB-ROLE-2: Super Admin with a verified session only; the role is always 'admin'.
     const [row] = await tx<Array<{ id: string }>>`
-      INSERT INTO accounts (role, status, email, display_name, created_at, updated_at)
-      VALUES ('admin', 'active', ${email}, ${name}, ${now}, ${now}) RETURNING id`;
+      SELECT aa_security.superadmin_create_admin(${actor.sessionToken}, ${email}, ${name}, ${permissions}, ${now}) AS id`;
     const adminId = row!.id;
-    await tx`INSERT INTO admin_permissions (account_id, permissions, granted_by, updated_at)
-             VALUES (${adminId}, ${permissions}, ${actorId}, ${now})`;
     await issueSetPassword(tx, { id: adminId, email, name }, 'admin_invite', input.baseUrl, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'ADMIN_CREATED',
-        outcome: 'success',
-        actorId,
-        subjectId: adminId,
-        details: { permissions: permissions.join(',') },
-      },
-      now,
-    );
     return { ok: true as const, adminId };
   });
 }
 
 export async function updateAdmin(
   sql: Sql,
-  actorId: string,
+  actor: AdminActor,
   adminId: string,
   input: { permissions: string[]; active: boolean },
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: 'no_permissions' } | Denied | NotFound> {
+  const actorId = actor.accountId;
   if (!(await mayAct(sql, actorId, 'superadmin'))) return DENIED;
   if (!UUID.test(adminId)) return NOT_FOUND;
   const permissions = await cleanPermissions(sql, input.permissions);
@@ -163,24 +161,9 @@ export async function updateAdmin(
     const [admin] = await tx<Array<{ status: string }>>`
       SELECT status FROM accounts WHERE id = ${adminId} AND role = 'admin' FOR UPDATE`;
     if (!admin) return NOT_FOUND;
-    await tx`UPDATE admin_permissions SET permissions = ${permissions}, granted_by = ${actorId}, updated_at = ${now}
-             WHERE account_id = ${adminId}`;
-    const status = input.active ? 'active' : 'deactivated';
-    if (status !== admin.status) {
-      await tx`UPDATE accounts SET status = ${status} WHERE id = ${adminId}`;
-      if (status === 'deactivated') await revokeAllSessions(tx, adminId, now);
-    }
-    await writeAudit(
-      tx,
-      {
-        type: 'ADMIN_UPDATED',
-        outcome: 'success',
-        actorId,
-        subjectId: adminId,
-        details: { permissions: permissions.join(','), status },
-      },
-      now,
-    );
+    // DB-ROLE-2: permissions, status and sign-out in one protected call (Super Admin only).
+    // rev 3: ADMIN_UPDATED {permissions, status} is written by the function.
+    await tx`SELECT aa_security.superadmin_set_admin(${actor.sessionToken}, ${adminId}, ${permissions}, ${input.active}, ${now})`;
     return { ok: true as const };
   });
 }
@@ -325,10 +308,11 @@ export type CreateAccountResult =
 /** M-28 "Create an account": the person gets an email to set their own password. */
 export async function createAccount(
   sql: Sql,
-  actorId: string,
+  actor: AdminActor,
   input: { role: string; name: string; email: string; baseUrl: string },
   now: Date = new Date(),
 ): Promise<CreateAccountResult> {
+  const actorId = actor.accountId;
   if (!(await mayAct(sql, actorId, 'accounts'))) return DENIED;
   if (input.role !== 'parent' && input.role !== 'teacher') return { ok: false, reason: 'invalid_role' };
   const role = input.role;
@@ -340,19 +324,12 @@ export async function createAccount(
     const [taken] = await tx`SELECT 1 FROM accounts WHERE email = ${email}`;
     if (taken) return { ok: false as const, reason: 'email_taken' as const };
     const [row] = await tx<Array<{ id: string }>>`
-      INSERT INTO accounts (role, status, email, display_name, created_at, updated_at)
-      VALUES (${role}, ${role === 'teacher' ? 'pending_approval' : 'active'}, ${email}, ${name}, ${now}, ${now})
-      RETURNING id`;
+      SELECT aa_security.admin_create_adult(${actor.sessionToken}, ${role}, ${email}, ${name}, ${now}) AS id`;
     const accountId = row!.id;
     if (role === 'teacher') {
       await tx`INSERT INTO teacher_profiles (account_id, origin, approval_status) VALUES (${accountId}, 'admin_created', 'draft')`;
     }
     await issueSetPassword(tx, { id: accountId, email, name }, 'account_created_set_password', input.baseUrl, now);
-    await writeAudit(
-      tx,
-      { type: 'ACCOUNT_CREATED', outcome: 'success', actorId, subjectId: accountId, details: { role } },
-      now,
-    );
     return { ok: true as const, accountId };
   });
 }
@@ -360,11 +337,12 @@ export async function createAccount(
 /** M-28 edit: name and email. Field names (not values) are recorded in the audit log. */
 export async function updateAccount(
   sql: Sql,
-  actorId: string,
+  actor: AdminActor,
   accountId: string,
   input: { name: string; email: string },
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: 'invalid_name' | 'invalid_email' | 'email_taken' } | Denied | NotFound> {
+  const actorId = actor.accountId;
   if (!(await mayAct(sql, actorId, 'accounts'))) return DENIED;
   if (!UUID.test(accountId)) return NOT_FOUND;
   const name = cleanName(input.name);
@@ -383,7 +361,7 @@ export async function updateAccount(
       .filter(Boolean)
       .join(',');
     if (!changed) return { ok: true as const };
-    await tx`UPDATE accounts SET display_name = ${name}, email = ${email} WHERE id = ${accountId}`;
+    await tx`SELECT aa_security.admin_update_contact(${actor.sessionToken}, ${accountId}, ${name}, ${email}, ${now})`;
     if (email !== current.email) {
       // The old address is told, so a change made by mistake (or by someone else) is noticed.
       await queueEmail(tx, {
@@ -393,11 +371,6 @@ export async function updateAccount(
         dedupeKey: `account_email_changed:${accountId}:${now.getTime()}`,
       });
     }
-    await writeAudit(
-      tx,
-      { type: 'ACCOUNT_UPDATED', outcome: 'success', actorId, subjectId: accountId, details: { changed } },
-      now,
-    );
     return { ok: true as const };
   });
 }
@@ -405,11 +378,12 @@ export async function updateAccount(
 /** M-28 deactivate (reason required) and reactivate. Deactivating signs the person out everywhere. */
 export async function setAccountActive(
   sql: Sql,
-  actorId: string,
+  actor: AdminActor,
   accountId: string,
   input: { active: boolean; reason: string },
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: 'reason_required' } | Denied | NotFound> {
+  const actorId = actor.accountId;
   if (!(await mayAct(sql, actorId, 'accounts'))) return DENIED;
   if (!UUID.test(accountId)) return NOT_FOUND;
   const reason = input.reason.trim().slice(0, 500);
@@ -431,15 +405,10 @@ export async function setAccountActive(
           : account.confirmed
             ? 'active'
             : 'pending_email';
-      await tx`UPDATE accounts SET status = ${status}, status_reason = NULL WHERE id = ${accountId}`;
-      await writeAudit(
-        tx,
-        { type: 'ACCOUNT_REACTIVATED', outcome: 'success', actorId, subjectId: accountId, details: { status } },
-        now,
-      );
+      await tx`SELECT aa_security.admin_set_status(${actor.sessionToken}, ${accountId}, ${status}, NULL, ${now})`;
     } else {
-      await tx`UPDATE accounts SET status = 'deactivated', status_reason = ${reason} WHERE id = ${accountId}`;
-      await revokeAllSessions(tx, accountId, now);
+      // The protected function also signs the account out.
+      await tx`SELECT aa_security.admin_set_status(${actor.sessionToken}, ${accountId}, 'deactivated', ${reason}, ${now})`;
       // D3A-13: a deactivated teacher's open requests close and upcoming lessons are cancelled.
       if (account.role === 'teacher') await closeLessonsWithoutLink(tx, { teacherId: accountId }, now);
       if (account.role === 'parent') {
@@ -453,17 +422,6 @@ export async function setAccountActive(
                 AND o.status = 'active' AND p.status = 'active')`;
         for (const child of children) await revokeAllSessions(tx, child.id, now);
       }
-      await writeAudit(
-        tx,
-        {
-          type: 'ACCOUNT_DEACTIVATED',
-          outcome: 'success',
-          actorId,
-          subjectId: accountId,
-          details: { role: account.role },
-        },
-        now,
-      );
     }
     return { ok: true as const };
   });
@@ -548,11 +506,12 @@ export type TeacherDecision = 'approve' | 'reject' | 'changes';
 /** M-29: approve, reject or ask for changes, with a required note. Audited; the teacher is emailed. */
 export async function decideTeacher(
   sql: Sql,
-  actorId: string,
+  actor: AdminActor,
   teacherId: string,
   input: { decision: TeacherDecision; note: string; baseUrl: string },
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: 'note_required' | 'not_ready' } | Denied | NotFound> {
+  const actorId = actor.accountId;
   if (!(await mayAct(sql, actorId, 'teacher_approvals'))) return DENIED;
   if (!UUID.test(teacherId)) return NOT_FOUND;
   const note = input.note.trim().slice(0, 1000);
@@ -597,7 +556,7 @@ export async function decideTeacher(
       }
     }
     if (input.decision === 'approve') {
-      await tx`UPDATE accounts SET status = 'active' WHERE id = ${teacherId}`;
+      await tx`SELECT aa_security.admin_approve_teacher(${actor.sessionToken}, ${teacherId}, ${now})`;
       if (t.has_password) {
         await queueEmail(tx, {
           to: t.email,
@@ -626,11 +585,20 @@ export async function decideTeacher(
       // CR-16 Q-2: "changes requested" is told in AA Pro; "not approved" creates no notification.
       if (input.decision === 'changes') await teacherDecision(tx, teacherId, 'changes_requested', t.submitted_at, now);
     }
-    await writeAudit(
-      tx,
-      { type: 'TEACHER_DECISION', outcome: 'success', actorId, subjectId: teacherId, details: { decision: approval } },
-      now,
-    );
+    // rev 3: an approval's TEACHER_DECISION row is written by admin_approve_teacher.
+    if (input.decision !== 'approve') {
+      await writeAudit(
+        tx,
+        {
+          type: 'TEACHER_DECISION',
+          outcome: 'success',
+          actorId,
+          subjectId: teacherId,
+          details: { decision: approval },
+        },
+        now,
+      );
+    }
     return { ok: true as const };
   });
 }

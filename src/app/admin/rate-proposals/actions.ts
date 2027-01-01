@@ -17,10 +17,14 @@ export async function saveRateLimitsAction(_prev: RateLimitFormState, fd: FormDa
   const real = await getRealSession();
   if (!real || real.session.role !== 'superadmin') redirect('/sign-in');
   if (!real.session.mfaVerifiedAt) redirect('/security-check');
-  const r = await updateRateLimits(db(), real.session.accountId, {
-    activePerParent: fd.get('activePerParent'),
-    newPerDay: fd.get('newPerDay'),
-  });
+  const r = await updateRateLimits(
+    db(),
+    { accountId: real.session.accountId, sessionToken: real.token },
+    {
+      activePerParent: fd.get('activePerParent'),
+      newPerDay: fd.get('newPerDay'),
+    },
+  );
   if (!r.ok) {
     return {
       error:
@@ -39,7 +43,7 @@ export async function pricingModelAction(_prev: RateLimitFormState, fd: FormData
   if (!real || real.session.role !== 'superadmin') redirect('/sign-in');
   if (!real.session.mfaVerifiedAt) redirect('/security-check');
   const on = fd.get('on') === 'yes';
-  const r = await setPricingV2(db(), real.session.accountId, on);
+  const r = await setPricingV2(db(), { accountId: real.session.accountId, sessionToken: real.token }, on);
   if (!r.ok) return { error: 'Only the Super Admin can change this.' };
   revalidatePath('/admin/rate-proposals');
   return {

@@ -44,6 +44,13 @@ export default async function AdminSecurityPage({ searchParams }: { searchParams
           <p className="text-[15px]">
             Security codes are on. Recovery codes left: <strong data-testid="codes-left">{left}</strong>
           </p>
+          {left === 0 ? (
+            // PO-21 (R2): after the cut-over every old recovery code is used up; ask for fresh ones straight away.
+            <FormMessage tone="warning">
+              You have no recovery codes. Create new ones now and keep them somewhere safe: without them you cannot sign
+              in if you lose your phone.
+            </FormMessage>
+          ) : null}
           <SecuritySettings />
         </div>
       </section>

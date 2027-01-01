@@ -15,7 +15,7 @@ import {
 } from '@/server/pricingModel';
 import { type ListingInput, getOwnListing, previewListing, saveListing } from '@/server/teacherListings';
 import { saveUsualTimes } from '@/server/teacherUsualTimes';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * CR-15 Phase A step A2 (FR-041, FR-042; OC-102 to OC-104): hourly lessons, per-slot settings,
@@ -87,11 +87,14 @@ describe('CR-15 switch (reading 1)', () => {
     const [mark] = await sql<Array<{ last: string }>>`SELECT COALESCE(max(id), 0)::text AS last FROM audit_events`;
     const last = mark!.last;
     const t = await teacher();
-    expect(await setPricingV2(sql, t, true, T0)).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await setPricingV2(sql, await privilegedActor(sql, t), true, T0)).toEqual({
+      ok: false,
+      reason: 'not_allowed',
+    });
     const admin = await createAdult(sql, 'superadmin');
-    expect(await setPricingV2(sql, admin, true, T0)).toEqual({ ok: true });
+    expect(await setPricingV2(sql, await privilegedActor(sql, admin), true, T0)).toEqual({ ok: true });
     expect(await isPricingV2(sql)).toBe(true);
-    expect(await setPricingV2(sql, admin, false, T0)).toEqual({ ok: true });
+    expect(await setPricingV2(sql, await privilegedActor(sql, admin), false, T0)).toEqual({ ok: true });
     expect(await isPricingV2(sql)).toBe(false);
     const [a] = await sql<Array<{ n: number }>>`
       SELECT count(*)::int AS n FROM audit_events
@@ -324,7 +327,7 @@ describe('CR-15 listing copy with the switch on', () => {
     const admin = await createAdult(sql, 'superadmin');
     const t = await teacher();
     expect((await publish(t)).ok).toBe(true);
-    await setPricingV2(sql, admin, true, T0);
+    await setPricingV2(sql, await privilegedActor(sql, admin), true, T0);
     try {
       await saveHourly(sql, t, { offered: true, currency: 'INR', rateMinor: 60000, minutes: 40 }, T0);
       await savePackage(sql, t, GOOD, T0);
@@ -342,7 +345,7 @@ describe('CR-15 listing copy with the switch on', () => {
       expect(l!.published.package).not.toBeNull();
       expect(l!.n).toBe(2);
     } finally {
-      await setPricingV2(sql, admin, false, T0);
+      await setPricingV2(sql, await privilegedActor(sql, admin), false, T0);
     }
   });
 });

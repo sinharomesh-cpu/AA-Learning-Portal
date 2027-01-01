@@ -15,7 +15,7 @@ import {
   updateAdmin,
 } from '@/server/admin';
 import { createSession, loadSession } from '@/server/auth/sessions';
-import { createAdult, createChild, testDb, uniq } from './helpers';
+import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /** WP2-5b: Admins and permissions, accounts, teacher approvals, audit log (OC-21, OC-50). */
 const sql = testDb();
@@ -38,7 +38,12 @@ async function lastMail(to: string) {
 async function admin(permissions: string[]) {
   const owner = await createAdult(sql, 'superadmin');
   const address = email('admin');
-  const r = await createAdmin(sql, owner, { name: 'Admin Test', email: address, permissions, baseUrl: BASE }, T0);
+  const r = await createAdmin(
+    sql,
+    await privilegedActor(sql, owner),
+    { name: 'Admin Test', email: address, permissions, baseUrl: BASE },
+    T0,
+  );
   if (!r.ok) throw new Error(r.reason);
   return { owner, adminId: r.adminId, address };
 }
@@ -63,7 +68,12 @@ describe('Admins (board 66)', () => {
     expect((await listAdmins(sql, owner))?.map((a) => a.id)).toContain(adminId);
     // An Admin cannot add or list Admins.
     expect(
-      await createAdmin(sql, adminId, { name: 'X', email: email('x'), permissions: ['accounts'], baseUrl: BASE }),
+      await createAdmin(sql, await privilegedActor(sql, adminId), {
+        name: 'X',
+        email: email('x'),
+        permissions: ['accounts'],
+        baseUrl: BASE,
+      }),
     ).toEqual({ ok: false, reason: 'denied' });
     expect(await listAdmins(sql, adminId)).toBeNull();
     // Parents and teachers cannot either.
@@ -74,15 +84,30 @@ describe('Admins (board 66)', () => {
   it('refuses a taken email and an admin with nothing to manage', async () => {
     const owner = await createAdult(sql, 'superadmin');
     const taken = email('taken');
-    await createAdmin(sql, owner, { name: 'One', email: taken, permissions: ['accounts'], baseUrl: BASE });
+    await createAdmin(sql, await privilegedActor(sql, owner), {
+      name: 'One',
+      email: taken,
+      permissions: ['accounts'],
+      baseUrl: BASE,
+    });
     expect(
-      await createAdmin(sql, owner, { name: 'Two', email: taken, permissions: ['accounts'], baseUrl: BASE }),
+      await createAdmin(sql, await privilegedActor(sql, owner), {
+        name: 'Two',
+        email: taken,
+        permissions: ['accounts'],
+        baseUrl: BASE,
+      }),
     ).toEqual({
       ok: false,
       reason: 'email_taken',
     });
     expect(
-      await createAdmin(sql, owner, { name: 'Three', email: email('t'), permissions: ['nope'], baseUrl: BASE }),
+      await createAdmin(sql, await privilegedActor(sql, owner), {
+        name: 'Three',
+        email: email('t'),
+        permissions: ['nope'],
+        baseUrl: BASE,
+      }),
     ).toEqual({
       ok: false,
       reason: 'no_permissions',
@@ -103,7 +128,15 @@ describe('Admins (board 66)', () => {
   it('turning an Admin off signs them out and removes every permission at once', async () => {
     const { owner, adminId } = await admin(['accounts', 'audit_log']);
     const s = await createSession(sql, { id: adminId, role: 'admin', credential_version: 1 }, T0);
-    expect(await updateAdmin(sql, owner, adminId, { permissions: ['accounts'], active: false }, T0)).toEqual({
+    expect(
+      await updateAdmin(
+        sql,
+        await privilegedActor(sql, owner),
+        adminId,
+        { permissions: ['accounts'], active: false },
+        T0,
+      ),
+    ).toEqual({
       ok: true,
     });
     expect(await loadSession(sql, s.token, T0)).toBeNull();
@@ -136,21 +169,43 @@ describe('Accounts (M-27, M-28)', () => {
   it('creates a parent or a teacher who sets their own password; teachers still need approval', async () => {
     const { adminId } = await admin(['accounts']);
     const p = email('newparent');
-    const r = await createAccount(sql, adminId, { role: 'parent', name: 'New Parent', email: p, baseUrl: BASE }, T0);
+    const r = await createAccount(
+      sql,
+      await privilegedActor(sql, adminId),
+      { role: 'parent', name: 'New Parent', email: p, baseUrl: BASE },
+      T0,
+    );
     expect(r.ok).toBe(true);
     expect((await lastMail(p))?.template).toBe('account_created_set_password');
     const t = email('newteacher');
-    const rt = await createAccount(sql, adminId, { role: 'teacher', name: 'New Teacher', email: t, baseUrl: BASE }, T0);
+    const rt = await createAccount(
+      sql,
+      await privilegedActor(sql, adminId),
+      { role: 'teacher', name: 'New Teacher', email: t, baseUrl: BASE },
+      T0,
+    );
     if (!rt.ok) throw new Error(rt.reason);
     const [row] =
       await sql`SELECT a.status, p.origin FROM accounts a JOIN teacher_profiles p ON p.account_id = a.id WHERE a.id = ${rt.accountId}`;
     expect(row).toMatchObject({ status: 'pending_approval', origin: 'admin_created' });
-    expect(await createAccount(sql, adminId, { role: 'parent', name: 'Dup', email: p, baseUrl: BASE })).toEqual({
+    expect(
+      await createAccount(sql, await privilegedActor(sql, adminId), {
+        role: 'parent',
+        name: 'Dup',
+        email: p,
+        baseUrl: BASE,
+      }),
+    ).toEqual({
       ok: false,
       reason: 'email_taken',
     });
     expect(
-      await createAccount(sql, adminId, { role: 'admin', name: 'Sneaky', email: email('s'), baseUrl: BASE }),
+      await createAccount(sql, await privilegedActor(sql, adminId), {
+        role: 'admin',
+        name: 'Sneaky',
+        email: email('s'),
+        baseUrl: BASE,
+      }),
     ).toEqual({
       ok: false,
       reason: 'invalid_role',
@@ -163,7 +218,15 @@ describe('Accounts (M-27, M-28)', () => {
     const [current] = await sql<Array<{ email: string }>>`SELECT email FROM accounts WHERE id = ${parent}`;
     const old = current!.email;
     const fresh = email('moved');
-    expect(await updateAccount(sql, adminId, parent, { name: 'Renamed Parent', email: fresh }, T0)).toEqual({
+    expect(
+      await updateAccount(
+        sql,
+        await privilegedActor(sql, adminId),
+        parent,
+        { name: 'Renamed Parent', email: fresh },
+        T0,
+      ),
+    ).toEqual({
       ok: true,
     });
     expect((await lastMail(old))?.template).toBe('account_email_changed');
@@ -177,15 +240,27 @@ describe('Accounts (M-27, M-28)', () => {
     const { adminId } = await admin(['accounts']);
     const teacher = await pendingTeacher();
     const s = await createSession(sql, { id: teacher, role: 'teacher', credential_version: 1 }, T0);
-    expect(await setAccountActive(sql, adminId, teacher, { active: false, reason: '' })).toEqual({
+    expect(
+      await setAccountActive(sql, await privilegedActor(sql, adminId), teacher, { active: false, reason: '' }),
+    ).toEqual({
       ok: false,
       reason: 'reason_required',
     });
-    expect(await setAccountActive(sql, adminId, teacher, { active: false, reason: 'Test reason' }, T0)).toEqual({
+    expect(
+      await setAccountActive(
+        sql,
+        await privilegedActor(sql, adminId),
+        teacher,
+        { active: false, reason: 'Test reason' },
+        T0,
+      ),
+    ).toEqual({
       ok: true,
     });
     expect(await loadSession(sql, s.token, T0)).toBeNull();
-    expect(await setAccountActive(sql, adminId, teacher, { active: true, reason: '' }, T0)).toEqual({ ok: true });
+    expect(
+      await setAccountActive(sql, await privilegedActor(sql, adminId), teacher, { active: true, reason: '' }, T0),
+    ).toEqual({ ok: true });
     const [row] = await sql`SELECT status FROM accounts WHERE id = ${teacher}`;
     expect(row!.status).toBe('pending_approval');
   });
@@ -195,11 +270,15 @@ describe('Accounts (M-27, M-28)', () => {
     const parent = await createAdult(sql, 'parent');
     const child = await createChild(sql, parent);
     for (const id of [child, owner, adminId]) {
-      expect(await setAccountActive(sql, adminId, id, { active: false, reason: 'Nope nope' })).toEqual({
+      expect(
+        await setAccountActive(sql, await privilegedActor(sql, adminId), id, { active: false, reason: 'Nope nope' }),
+      ).toEqual({
         ok: false,
         reason: 'not_found',
       });
-      expect(await updateAccount(sql, adminId, id, { name: 'X', email: email('x') })).toEqual({
+      expect(
+        await updateAccount(sql, await privilegedActor(sql, adminId), id, { name: 'X', email: email('x') }),
+      ).toEqual({
         ok: false,
         reason: 'not_found',
       });
@@ -212,12 +291,24 @@ describe('Teacher approvals (M-29)', () => {
     const { adminId } = await admin(['teacher_approvals']);
     const teacher = await pendingTeacher();
     expect((await listPendingTeachers(sql, adminId))?.map((t) => t.id)).toContain(teacher);
-    expect(await decideTeacher(sql, adminId, teacher, { decision: 'approve', note: '', baseUrl: BASE })).toEqual({
+    expect(
+      await decideTeacher(sql, await privilegedActor(sql, adminId), teacher, {
+        decision: 'approve',
+        note: '',
+        baseUrl: BASE,
+      }),
+    ).toEqual({
       ok: false,
       reason: 'note_required',
     });
     expect(
-      await decideTeacher(sql, adminId, teacher, { decision: 'approve', note: 'Checked', baseUrl: BASE }, T0),
+      await decideTeacher(
+        sql,
+        await privilegedActor(sql, adminId),
+        teacher,
+        { decision: 'approve', note: 'Checked', baseUrl: BASE },
+        T0,
+      ),
     ).toEqual({
       ok: true,
     });
@@ -225,7 +316,13 @@ describe('Teacher approvals (M-29)', () => {
       await sql`SELECT a.status, p.approval_status, p.decided_by FROM accounts a JOIN teacher_profiles p ON p.account_id = a.id WHERE a.id = ${teacher}`;
     expect(row).toMatchObject({ status: 'active', approval_status: 'approved', decided_by: adminId });
     // Decided once only.
-    expect(await decideTeacher(sql, adminId, teacher, { decision: 'reject', note: 'Again', baseUrl: BASE })).toEqual({
+    expect(
+      await decideTeacher(sql, await privilegedActor(sql, adminId), teacher, {
+        decision: 'reject',
+        note: 'Again',
+        baseUrl: BASE,
+      }),
+    ).toEqual({
       ok: false,
       reason: 'not_found',
     });
@@ -235,9 +332,17 @@ describe('Teacher approvals (M-29)', () => {
     const owner = await createAdult(sql, 'superadmin');
     for (const decision of ['reject', 'changes'] as const) {
       const teacher = await pendingTeacher();
-      expect((await decideTeacher(sql, owner, teacher, { decision, note: 'Because', baseUrl: BASE }, T0)).ok).toBe(
-        true,
-      );
+      expect(
+        (
+          await decideTeacher(
+            sql,
+            await privilegedActor(sql, owner),
+            teacher,
+            { decision, note: 'Because', baseUrl: BASE },
+            T0,
+          )
+        ).ok,
+      ).toBe(true);
       const [row] = await sql`SELECT status FROM accounts WHERE id = ${teacher}`;
       expect(row!.status).toBe('pending_approval');
     }
@@ -248,7 +353,13 @@ describe('Teacher approvals (M-29)', () => {
     const parent = await createAdult(sql, 'parent');
     const teacher = await pendingTeacher();
     for (const actor of [adminId, parent]) {
-      expect(await decideTeacher(sql, actor, teacher, { decision: 'approve', note: 'Sure', baseUrl: BASE })).toEqual({
+      expect(
+        await decideTeacher(sql, await privilegedActor(sql, actor), teacher, {
+          decision: 'approve',
+          note: 'Sure',
+          baseUrl: BASE,
+        }),
+      ).toEqual({
         ok: false,
         reason: 'denied',
       });

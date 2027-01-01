@@ -27,6 +27,7 @@ import * as inApp from './notifications/events';
 import { inTx } from './notifications/notify';
 import { isPricingV2, liveOfferFlags } from './pricingModel';
 import { type ExpiryScope, liveListing } from './teacherEnquiries';
+import type { AdminActor } from '@/server/admin';
 
 /**
  * Teacher rate negotiation (CR-13; FR-040; OC-98, OC-99, OC-100; boards RN1–RN7).
@@ -71,10 +72,11 @@ export async function getRateLimits(sql: Db): Promise<RateLimits> {
 /** Only the Super Admin changes the limits; every change is audited. */
 export async function updateRateLimits(
   sql: Sql,
-  actorId: string,
+  actorIn: AdminActor,
   input: { activePerParent: unknown; newPerDay: unknown },
   now: Date = new Date(),
 ): Promise<{ ok: true; limits: RateLimits } | { ok: false; reason: 'not_allowed' | 'invalid' }> {
+  const actorId = actorIn.accountId;
   if (!UUID.test(actorId)) return { ok: false, reason: 'not_allowed' };
   const [actor] = await sql<Array<{ ok: boolean }>>`
     SELECT (role = 'superadmin' AND status = 'active') AS ok FROM accounts WHERE id = ${actorId}`;
@@ -86,25 +88,8 @@ export async function updateRateLimits(
     if (!Number.isInteger(next[key]) || next[key] < min || next[key] > max) return { ok: false, reason: 'invalid' };
   }
   await sql.begin(async (tx) => {
-    for (const [key, value] of [
-      ['rate_active_per_parent', next.activePerParent],
-      ['rate_new_per_day', next.newPerDay],
-    ] as const) {
-      await tx`INSERT INTO platform_settings (key, value, updated_by, updated_at)
-               VALUES (${key}, ${value}, ${actorId}, ${now})
-               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by,
-                 updated_at = EXCLUDED.updated_at`;
-    }
-    await writeAudit(
-      tx,
-      {
-        type: 'RATE_LIMITS_CHANGED',
-        outcome: 'success',
-        actorId,
-        details: { activePerParent: next.activePerParent, newPerDay: next.newPerDay },
-      },
-      now,
-    );
+    // rev 3: both limits and their one RATE_LIMITS_CHANGED row, written by the database.
+    await tx`SELECT aa_security.superadmin_set_rate_limits(${actorIn.sessionToken}, ${next.activePerParent}, ${next.newPerDay}, ${now})`;
   });
   return { ok: true, limits: next };
 }

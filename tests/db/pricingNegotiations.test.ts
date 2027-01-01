@@ -22,7 +22,7 @@ import {
 } from '@/server/rateNegotiations';
 import { type ListingInput, previewListing, saveListing } from '@/server/teacherListings';
 import { saveUsualTimes } from '@/server/teacherUsualTimes';
-import { createAdult, createChild, testDb, uniq } from './helpers';
+import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * CR-15 step A4 (FR-043; P-6, P-10, OC-104): separate hourly and package price proposals on top
@@ -142,7 +142,7 @@ describe('CR-15 A4: the switch decides which proposals exist', () => {
   });
 
   it('while on, proposals on the earlier prices are refused (P-9)', async () => {
-    await setPricingV2(sql, admin, true, T0);
+    await setPricingV2(sql, await privilegedActor(sql, admin), true, T0);
     const t = await teacher();
     const f = await family();
     const r = await proposeRate(sql, f.parentId, { ...hourly(t, f), kind: undefined, priceIndex: 0 }, BASE, T0);

@@ -264,19 +264,13 @@ export async function createChild(
     const username = `${base}-${randomInt(1000, 10000)}`;
     try {
       const childId = await sql.begin(async (tx) => {
+        // DB-ROLE-2: the student account and its guardian link are created together by the protected function.
         const [account] = await tx<Array<{ id: string }>>`
-          INSERT INTO accounts (role, status, username, display_name, password_hash, time_zone, created_at, updated_at)
-          VALUES ('student', 'active', ${username}, ${cleanName(input.name)}, ${passwordHash}, ${input.timeZone}, ${now}, ${now})
-          RETURNING id`;
+          SELECT aa_security.parent_create_child(${parentId}, ${username}, ${cleanName(input.name)}, ${passwordHash},
+                                                 ${input.timeZone}, ${now}) AS id`;
         const id = account!.id;
         await tx`INSERT INTO student_profiles (account_id, grade, curriculum, subjects, avatar)
                  VALUES (${id}, ${input.grade}, ${input.curriculum}, ${subjects}, ${input.avatar})`;
-        await tx`INSERT INTO guardian_links (parent_id, student_id, created_at) VALUES (${parentId}, ${id}, ${now})`;
-        await writeAudit(
-          tx,
-          { type: 'CHILD_CREDENTIALS_CREATED', outcome: 'success', actorId: parentId, subjectId: id },
-          now,
-        );
         return id;
       });
       return { ok: true, childId, username, password };
@@ -377,15 +371,9 @@ export async function resetChildPassword(
   return sql.begin(async (tx) => {
     const g = await guard(tx, actor, childId, 'reset', now);
     if (!g.ok) return g;
-    await tx`UPDATE accounts SET password_hash = ${passwordHash}, credential_version = credential_version + 1
-             WHERE id = ${childId}`;
+    await tx`SELECT aa_security.child_set_password(${actor.parentId}, ${childId}, ${passwordHash}, ${now})`;
     const revoked = await revokeAllSessions(tx, childId, now);
     await clearAccountLock(tx, 'username', g.child.username);
-    await writeAudit(
-      tx,
-      { type: 'CHILD_PASSWORD_RESET', outcome: 'success', actorId: actor.parentId, subjectId: childId },
-      now,
-    );
     await writeAudit(
       tx,
       {
@@ -472,18 +460,8 @@ export async function setChildPaused(
   return sql.begin(async (tx) => {
     const g = await guard(tx, actor, childId, paused ? 'pause' : 'resume', now);
     if (!g.ok) return g;
-    await tx`UPDATE accounts SET status = ${paused ? 'suspended' : 'active'} WHERE id = ${childId}`;
+    await tx`SELECT aa_security.child_set_paused(${actor.parentId}, ${childId}, ${paused}, ${now})`;
     if (paused) await revokeAllSessions(tx, childId, now);
-    await writeAudit(
-      tx,
-      {
-        type: paused ? 'CHILD_PAUSED' : 'CHILD_RESUMED',
-        outcome: 'success',
-        actorId: actor.parentId,
-        subjectId: childId,
-      },
-      now,
-    );
     return { ok: true as const };
   });
 }
@@ -603,11 +581,6 @@ export async function signInChild(
     );
     return { ok: false, reason: 'paused' };
   }
-  await writeAudit(
-    sql,
-    { type: 'CHILD_LOGIN_SUCCEEDED', outcome: 'success', subjectId: account.id, actorId: account.id },
-    now,
-  );
   return { ok: true, account: { id: account.id, role: 'student', credential_version: account.credential_version } };
 }
 

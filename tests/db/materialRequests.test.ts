@@ -3,7 +3,7 @@ import { afterAll, describe, expect, inject, it } from 'vitest';
 import { setAccountActive } from '@/server/admin';
 import { answerLesson, cancelLesson, requestLesson, withdrawLesson } from '@/server/lessons';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * TL-2 migration 0033 (owner approval in principle of TL2-1 to TL2-8, 25 Oct 2026, 23:30 IST, with
@@ -534,7 +534,12 @@ describe('TL-2 (0033): automatic closure follows the lesson lifecycle (TL2-7, sa
     const rp = await raise(sql, pending, f.t);
     const rc = await raise(sql, confirmed, f.t);
     const owner = await createAdult(sql, 'superadmin');
-    expect(await setAccountActive(sql, owner, f.t, { active: false, reason: 'Test deactivation' })).toEqual({
+    expect(
+      await setAccountActive(sql, await privilegedActor(sql, owner), f.t, {
+        active: false,
+        reason: 'Test deactivation',
+      }),
+    ).toEqual({
       ok: true,
     });
     expect(await req(rp)).toMatchObject({

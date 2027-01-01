@@ -19,7 +19,7 @@ import {
 import { actionLabel, loadViewer, mayStillSee, type StoredNotification } from '@/server/notifications/access';
 import { getPublicListing } from '@/server/publicListings';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * CR-17 PR 2: lesson booking from the server side, on the throw-away database (synthetic data
@@ -637,7 +637,12 @@ describe('PR 2: AA Pro closes (D3A-13, D3A-24)', () => {
     const b = await asked(f, at(120));
     await answerLesson(sql, f.t, b, 'accept');
     const owner = await createAdult(sql, 'superadmin');
-    expect(await setAccountActive(sql, owner, f.t, { active: false, reason: 'Test deactivation' })).toEqual({
+    expect(
+      await setAccountActive(sql, await privilegedActor(sql, owner), f.t, {
+        active: false,
+        reason: 'Test deactivation',
+      }),
+    ).toEqual({
       ok: true,
     });
     expect(await row(a)).toMatchObject({

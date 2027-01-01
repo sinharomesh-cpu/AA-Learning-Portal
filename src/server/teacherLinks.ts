@@ -391,7 +391,7 @@ export async function addTeacher(
       WHERE a.email = ${email} FOR UPDATE OF a`;
     // A request a parent withdrew earlier can be made again (by any parent).
     if (existing?.withdrawn) {
-      await tx`UPDATE accounts SET status = 'pending_approval', status_reason = NULL WHERE id = ${existing.id}`;
+      await tx`SELECT aa_security.teacher_invite_status(${parentId}, ${existing.id}, false, ${WITHDRAWN}, ${now})`;
       existing.status = 'pending_approval';
     }
 
@@ -404,8 +404,7 @@ export async function addTeacher(
         WHERE tp.added_by_parent_id = ${parentId} AND a.created_at > ${new Date(now.getTime() - 86_400_000)}`;
       if ((recent?.count ?? 0) >= NEW_TEACHERS_PER_DAY) return { ok: false, reason: 'too_many' };
       const [created] = await tx<Array<{ id: string }>>`
-        INSERT INTO accounts (role, status, email, display_name, created_at, updated_at)
-        VALUES ('teacher', 'pending_approval', ${email}, ${name}, ${now}, ${now}) RETURNING id`;
+        SELECT aa_security.parent_invite_teacher(${parentId}, ${email}, ${name}, ${now}) AS id`;
       teacherId = created!.id;
       teacherName = name;
       await tx`INSERT INTO teacher_profiles (account_id, origin, added_by_parent_id, approval_status)
@@ -847,12 +846,7 @@ async function removeLinks(
       AND tp.origin = 'parent_added' AND tp.added_by_parent_id = ${parentId}
       AND NOT EXISTS (SELECT 1 FROM teacher_student_links l WHERE l.teacher_id = a.id AND l.status <> 'removed')`;
   if (withdraw) {
-    await tx`UPDATE accounts SET status = 'deactivated', status_reason = ${WITHDRAWN} WHERE id = ${teacherId}`;
-    await writeAudit(
-      tx,
-      { type: 'TEACHER_REQUEST_WITHDRAWN', outcome: 'success', actorId: parentId, subjectId: teacherId },
-      now,
-    );
+    await tx`SELECT aa_security.teacher_invite_status(${parentId}, ${teacherId}, true, ${WITHDRAWN}, ${now})`;
   }
 }
 

@@ -137,7 +137,7 @@ jobs:
           docker exec "$PG_CONTAINER" psql -U postgres -Atc "SELECT 'jit=' || current_setting('jit') || ' available=' || pg_jit_available()"
       - name: Migrations apply to an empty database
         run: npm run db:migrate && npm run db:migrate
-      - run: npm run test:db
+      - run: npm run test:db -- --reporter=verbose
       - name: Lock-wait evidence (PO-29 / FL-1)
         if: always()
         env:
@@ -154,6 +154,31 @@ jobs:
     # DB-ROLE (proposal, test only): the whole database suite again, with every application
     # statement running as aa_runtime under the PROPOSED grants (tests/runtime/routedPostgres.ts).
     # Reported separately from the ordinary db job; it never changes any real database.
+    # Two grant sets, reported separately: DB-ROLE-1 rev 2, and DB-ROLE-2 (narrowed grants + lock-only triggers),
+    # which is the DB-ROLE-2 application-compatibility regression (PO-06).
+    name: runtime-role (${{ matrix.grants.name }})
+    # The F-2 run is evidence, not a gate yet: F-2 as drafted changes 14 RD-1 function fingerprints, so the
+    # RD-1 readiness check fails closed in every database it reaches (finding F2-R1, BA response 29 Dec 2026).
+    # It shows red in the job list until F-2 rev 2 regenerates those fingerprints.
+    continue-on-error: ${{ matrix.grants.f2 == 'on' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        grants:
+          - name: DB-ROLE-1 rev 2
+            file: db/drafts/dbrole1_grants.PROPOSED.rev2.sql
+            setup: ''
+            f2: 'off'
+          - name: DB-ROLE-2
+            file: db/drafts/dbrole2_grants.PROPOSED.sql
+            setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql
+            f2: 'off'
+          # F-2 coverage (BA review 29 Dec 2026 §5): the PROPOSED F-2 correction in every database the suite
+          # creates (tests/runtime/harnessDb.ts installF2); each database is listed at the end of the job.
+          - name: DB-ROLE-2 + F-2
+            file: db/drafts/dbrole2_grants.PROPOSED.sql
+            setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql,db/drafts/f2_search_path.PROPOSED.sql
+            f2: 'on'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -170,7 +195,10 @@ jobs:
           --health-retries 20
     env:
       DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
-      AA_RUNTIME_GRANTS: db/drafts/dbrole1_grants.PROPOSED.rev2.sql
+      AA_RUNTIME_GRANTS: ${{ matrix.grants.file }}
+      AA_RUNTIME_SETUP_SQL: ${{ matrix.grants.setup }}
+      AA_RUNTIME_F2: ${{ matrix.grants.f2 }}
+      AA_RUNTIME_F2_LOG: /tmp/f2-databases.txt
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -190,7 +218,11 @@ jobs:
             -c "ALTER SYSTEM SET auto_explain.log_analyze = on" -c "ALTER SYSTEM SET auto_explain.log_timing = off" \
             -c "ALTER SYSTEM SET auto_explain.log_nested_statements = on" -c "SELECT pg_reload_conf()"
           docker exec "$PG_CONTAINER" psql -U postgres -Atc "SELECT 'jit=' || current_setting('jit') || ' available=' || pg_jit_available()"
-      - run: npx vitest run --config vitest.runtime.config.mts
+      # Verbose: the job log is the raw per-test report (every test with its result).
+      - run: npx vitest run --config vitest.runtime.config.mts --reporter=verbose
+      - name: Databases that had the F-2 correction (F-2 run only)
+        if: always() && matrix.grants.f2 == 'on'
+        run: echo "F-2 applied in $(sort -u /tmp/f2-databases.txt | wc -l) databases" && sort -u /tmp/f2-databases.txt
       - name: Lock-wait evidence (PO-29 / FL-1)
         if: always()
         env:

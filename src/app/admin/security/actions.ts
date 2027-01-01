@@ -73,21 +73,21 @@ export async function recoveryCodeAction(_prev: SecurityState, fd: FormData): Pr
 }
 
 export async function newRecoveryCodesAction(): Promise<SecurityState> {
-  const { session } = await adminSession();
+  const { session, token } = await adminSession();
   if (!mfaRecent(session.mfaVerifiedAt)) {
     return { error: 'For your security, sign out and sign in again with your security code first.' };
   }
-  const codes = await replaceRecoveryCodes(db(), session.accountId);
+  const codes = await replaceRecoveryCodes(db(), { accountId: session.accountId, sessionToken: token });
   revalidatePath('/admin/security');
   return { recoveryCodes: codes };
 }
 
 export async function resetAuthenticatorAction(): Promise<SecurityState> {
-  const { session } = await adminSession();
+  const { session, token } = await adminSession();
   if (!mfaRecent(session.mfaVerifiedAt)) {
     return { error: 'For your security, sign out and sign in again with your security code first.' };
   }
-  await resetAuthenticator(db(), session.accountId);
+  await resetAuthenticator(db(), { accountId: session.accountId, sessionToken: token });
   redirect('/security-check');
 }
 

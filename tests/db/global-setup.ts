@@ -9,6 +9,10 @@ export default async function setup(project: TestProject) {
   if (!adminUrl) throw new Error('Set DATABASE_URL to a Postgres admin connection to run the database tests.');
   const name = `aa_test_${randomBytes(6).toString('hex')}`;
   const admin = postgres(adminUrl, { max: 1, onnotice: () => {} });
+  // DB-ROLE-2 test hook (migration 0042): fixed-date suites pass times far from the real clock, so the test
+  // admin role carries a wide clock tolerance that 0042 copies into aa_security.settings when it runs as this
+  // role. Production migrations never have it (tolerance 5 minutes there); the runtime role cannot change it.
+  await admin.unsafe(`ALTER ROLE CURRENT_USER SET aa.test_clock_tolerance = '200 years'`);
   await admin.unsafe(`CREATE DATABASE ${name}`);
 
   const url = new URL(adminUrl);

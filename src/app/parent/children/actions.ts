@@ -3,7 +3,6 @@
 import { revalidatePath } from 'next/cache';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { writeAudit } from '@/server/auth/audit';
 import { passwordProblemMessage } from '@/server/auth/password';
 import { recordReauthFailure, recordReauthSuccess, SESSION_COOKIE } from '@/server/auth/sessions';
 import {
@@ -153,23 +152,10 @@ export async function confirmParentAction(_prev: ChildFormState, fd: FormData): 
   const sql = db();
   if (await checkParentPassword(sql, session.accountId, str(fd, 'password'))) {
     await recordReauthSuccess(sql, token);
-    await writeAudit(sql, {
-      type: 'PARENT_REAUTH_SUCCEEDED',
-      outcome: 'success',
-      actorId: session.accountId,
-      subjectId: session.accountId,
-    });
     revalidatePath(`/parent/children/${str(fd, 'childId')}`);
     return { notice: 'Thanks. You can now choose an action below for the next 5 minutes.', at: Date.now() };
   }
   const signedOut = await recordReauthFailure(sql, token);
-  await writeAudit(sql, {
-    type: 'PARENT_REAUTH_FAILED',
-    outcome: 'failure',
-    actorId: session.accountId,
-    subjectId: session.accountId,
-    details: { signedOut },
-  });
   if (signedOut) {
     (await cookies()).delete(SESSION_COOKIE);
     redirect('/sign-in?signedOut=reauth');

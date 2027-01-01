@@ -199,7 +199,10 @@ describe('child sign-in (M-02, G1-08 §3.2)', () => {
     const { username, childId } = await parentAndChild();
     const r = await signInChild(sql, { username: ` ${username.toUpperCase()} `, password: PHRASE.child, ip: ip() }, T0);
     expect(r).toMatchObject({ ok: true, account: { id: childId, role: 'student' } });
-    expect((await auditTypes(childId)).map((e) => e.event_type)).toContain('CHILD_LOGIN_SUCCEEDED');
+    // DB-ROLE-2 rev 3: the row is written by the database when the session starts, once.
+    expect((await auditTypes(childId)).map((e) => e.event_type)).not.toContain('CHILD_LOGIN_SUCCEEDED');
+    if (r.ok) await createSession(sql, r.account, T0);
+    expect((await auditTypes(childId)).filter((e) => e.event_type === 'CHILD_LOGIN_SUCCEEDED')).toHaveLength(1);
   });
 
   it('an unknown username answers exactly like a wrong password', async () => {

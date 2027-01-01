@@ -12,7 +12,7 @@ import { acceptLinkRequest, addTeacher, declineLinkRequest, expireLinkRequests }
 import { expireRateNegotiations } from '@/server/rateNegotiations';
 import { listResourcesForStudent } from '@/server/teacherResources';
 import { LESSON_NOTIFICATION_TYPES } from '@/server/lessons';
-import { createAdult, createChild, testDb, uniq } from './helpers';
+import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 import {
   BASE,
   DAY,
@@ -137,7 +137,15 @@ describe('§3 events: one notification per authorised recipient (AC-17, AC-18, A
     await sql`UPDATE teacher_profiles SET approval_status = 'submitted', submitted_at = ${T0}, subjects = ${['maths']},
               grades = ${[5]}, bio = 'Bio' WHERE account_id = ${tid!.id}`;
     expect(
-      (await decideTeacher(sql, owner, tid!.id, { decision: 'approve', note: 'Checked', baseUrl: BASE }, at(1))).ok,
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, owner),
+          tid!.id,
+          { decision: 'approve', note: 'Checked', baseUrl: BASE },
+          at(1),
+        )
+      ).ok,
     ).toBe(true);
     const rows = await notesOf(sql, tid!.id);
     expect(rows.map((r) => r.type).sort()).toEqual(['link_request_received', 'teacher_approved']);
@@ -201,16 +209,32 @@ describe('§3 events: one notification per authorised recipient (AC-17, AC-18, A
       return row!.id;
     };
     const a = await waiting();
-    expect((await decideTeacher(sql, owner, a, { decision: 'changes', note: 'More', baseUrl: BASE }, at(1))).ok).toBe(
-      true,
-    );
+    expect(
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, owner),
+          a,
+          { decision: 'changes', note: 'More', baseUrl: BASE },
+          at(1),
+        )
+      ).ok,
+    ).toBe(true);
     expect((await notesOf(sql, a)).map((r) => [r.type, r.href])).toEqual([
       ['teacher_changes_requested', '/teacher/status'],
     ]);
     const b = await waiting();
-    expect((await decideTeacher(sql, owner, b, { decision: 'reject', note: 'Not now', baseUrl: BASE }, at(1))).ok).toBe(
-      true,
-    );
+    expect(
+      (
+        await decideTeacher(
+          sql,
+          await privilegedActor(sql, owner),
+          b,
+          { decision: 'reject', note: 'Not now', baseUrl: BASE },
+          at(1),
+        )
+      ).ok,
+    ).toBe(true);
     expect(await notesOf(sql, b)).toEqual([]);
 
     const t = await teacher(sql, T0, { listing: false });

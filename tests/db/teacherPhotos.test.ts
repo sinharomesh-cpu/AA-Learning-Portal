@@ -11,7 +11,7 @@ import {
   removeTeacherPhoto,
   uploadTeacherPhoto,
 } from '@/server/teacherPhotos';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /** PR-D1b: optional teacher photos, stored in AA Pro's database, approved before shown (OC-85). */
 const sql = testDb();
@@ -50,7 +50,7 @@ async function approver(permissions = ['teacher_approvals']) {
   const owner = await createAdult(sql, 'superadmin');
   const r = await createAdmin(
     sql,
-    owner,
+    await privilegedActor(sql, owner),
     { name: 'Photo approver', email: `approver-${uniq()}@example.com`, permissions, baseUrl: 'http://aa.test' },
     T0,
   );

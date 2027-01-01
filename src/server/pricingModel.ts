@@ -15,6 +15,7 @@ import type { UsualTime } from '@/lib/usualTimes';
 import { writeAudit } from './auth/audit';
 import type { Db, Sql } from './db/client';
 import { newPublicId } from './listingIds';
+import type { AdminActor } from '@/server/admin';
 
 /**
  * CR-15 Phase A (FR-041, FR-042; OC-102 to OC-104): the teacher's hourly lessons, the Fixed /
@@ -41,23 +42,22 @@ export async function isPricingV2(sql: Db): Promise<boolean> {
 /** Only the Super Admin turns it on or off; audited. */
 export async function setPricingV2(
   sql: Sql,
-  actorId: string,
+  actorIn: AdminActor,
   on: boolean,
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: 'not_allowed' }> {
+  const actorId = actorIn.accountId;
   if (!UUID.test(actorId)) return { ok: false, reason: 'not_allowed' };
   return sql.begin(async (tx) => {
     const [actor] = await tx<Array<{ ok: boolean }>>`
       SELECT (role = 'superadmin' AND status = 'active') AS ok FROM accounts WHERE id = ${actorId}`;
     if (!actor?.ok) return { ok: false, reason: 'not_allowed' } as const;
     if (on) {
-      await tx`INSERT INTO platform_settings (key, value, updated_by, updated_at)
-               VALUES ('pricing_model_v2', 1, ${actorId}, ${now})
-               ON CONFLICT (key) DO UPDATE SET value = 1, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`;
+      await tx`SELECT aa_security.superadmin_set_setting(${actorIn.sessionToken}, 'pricing_model_v2', 1, ${now})`;
     } else {
-      await tx`DELETE FROM platform_settings WHERE key = 'pricing_model_v2'`;
+      await tx`SELECT aa_security.superadmin_set_setting(${actorIn.sessionToken}, 'pricing_model_v2', NULL, ${now})`;
     }
-    await writeAudit(tx, { type: 'PRICING_MODEL_SWITCHED', outcome: 'success', actorId, details: { on } }, now);
+    // rev 3: PRICING_MODEL_SWITCHED is written by superadmin_set_setting.
     return { ok: true } as const;
   });
 }

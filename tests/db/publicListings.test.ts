@@ -14,7 +14,7 @@ import {
 } from '@/server/publicListings';
 import { type ListingInput, previewListing, saveListing, setListingStatus } from '@/server/teacherListings';
 import { decidePhoto, removeTeacherPhoto, uploadTeacherPhoto } from '@/server/teacherPhotos';
-import { createAdult, testDb, uniq } from './helpers';
+import { createAdult, testDb, uniq, privilegedActor } from './helpers';
 
 /** PR-D3: public listings (boards D8, D9, D10; OC-79 C, OC-84, L-4). */
 const sql = testDb();
@@ -233,7 +233,7 @@ describe('photos on public listings (OC-85)', () => {
     const owner = await createAdult(sql, 'superadmin');
     const made = await createAdmin(
       sql,
-      owner,
+      await privilegedActor(sql, owner),
       {
         name: 'Approver',
         email: `approver-${uniq()}@example.com`,

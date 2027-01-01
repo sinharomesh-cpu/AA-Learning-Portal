@@ -12,6 +12,12 @@ export interface MigrationFormState {
   notice?: string;
 }
 
+/** The same Super Admin with its session token, for the protected database functions (DB-ROLE-2). */
+async function superAdminActor(): Promise<{ accountId: string; sessionToken: string }> {
+  const accountId = await superAdmin();
+  return { accountId, sessionToken: (await getRealSession())!.token };
+}
+
 async function superAdmin(): Promise<string> {
   const real = await getRealSession();
   if (!real || real.session.role !== 'superadmin') redirect('/sign-in');
@@ -37,7 +43,7 @@ export async function applyMigrationAction(_prev: MigrationFormState, fd: FormDa
       error: `${r.failed} listing(s) could not be converted and were left unchanged, so the new pricing model was NOT turned on. Roll back, or fix and convert again.`,
     };
   }
-  await setPricingV2(db(), id, true);
+  await setPricingV2(db(), await superAdminActor(), true);
   revalidatePath('/admin/pricing-migration');
   revalidatePath('/admin/rate-proposals');
   return {
@@ -49,7 +55,7 @@ export async function applyMigrationAction(_prev: MigrationFormState, fd: FormDa
 export async function rollbackMigrationAction(_prev: MigrationFormState, fd: FormData): Promise<MigrationFormState> {
   const id = await superAdmin();
   if (fd.get('confirm') !== 'ROLL BACK') return { error: 'Type ROLL BACK to confirm.' };
-  const off = await setPricingV2(db(), id, false);
+  const off = await setPricingV2(db(), await superAdminActor(), false);
   if (!off.ok) return { error: 'Only the Super Admin can do this.' };
   const r = await rollbackPricingMigration(db(), id);
   revalidatePath('/admin/pricing-migration');

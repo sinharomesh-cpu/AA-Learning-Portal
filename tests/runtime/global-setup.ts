@@ -32,6 +32,10 @@ export default async function setup(project: TestProject) {
   await admin.unsafe('REVOKE SET ON PARAMETER deadlock_timeout FROM aa_runtime'); // H-1 of the first harness, not needed
   process.env.AA_RUNTIME_PASSWORD = password;
 
+  // DB-ROLE-2 test hook (migration 0042): fixed-date suites pass times far from the real clock, so the test
+  // admin role carries a wide clock tolerance that 0042 copies into aa_security.settings when it runs as this
+  // role. Production migrations never have it (tolerance 5 minutes there); the runtime role cannot change it.
+  await admin.unsafe(`ALTER ROLE CURRENT_USER SET aa.test_clock_tolerance = '200 years'`);
   const name = `aa_rt_${randomBytes(6).toString('hex')}`;
   await admin.unsafe(`CREATE DATABASE ${name}`);
   const url = new URL(adminUrl);

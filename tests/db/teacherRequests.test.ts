@@ -21,7 +21,7 @@ import {
   withdrawLinkRequest,
 } from '@/server/teacherLinks';
 import { saveTeacherProfile } from '@/server/teacherProfile';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
 
 /**
  * CR-12 Point 1 (FR-038; OC-97, OC-101): the teacher accepts or declines each child.
@@ -207,7 +207,7 @@ describe('T-REQ-2 (AC-2): minimum details before accepting (Reading B)', () => {
       (
         await decideTeacher(
           sql,
-          owner,
+          await privilegedActor(sql, owner),
           teacher!.id,
           { decision: 'approve', note: 'Checked', baseUrl: BASE },
           approvedAt,
