@@ -788,6 +788,7 @@ describe('TL-3 0034 applies cleanly to a database at 0033 (review finding 1)', (
         '0043_r3_admin_enrolment_window.sql',
         '0044_dbrole3_stage_a_identity.sql',
         '0045_f2_search_path.sql',
+        '0046_dbrole3_stage_b_actor_functions.sql',
       ]);
       // WF-10: existing rows keep their kind and get no intent; the new rules are validated against them.
       expect(await db`SELECT source, intent FROM lesson_chapters`).toEqual([{ source: 'requested', intent: null }]);

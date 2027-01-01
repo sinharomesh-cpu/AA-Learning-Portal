@@ -13,6 +13,7 @@ import {
   type RequestState,
 } from '@/lib/linkRequests';
 import { looksLikeEmail, normaliseEmail } from './auth/accounts';
+import type { UserActor } from './auth/actor';
 import { writeAudit } from './auth/audit';
 import { queueEmail } from './auth/outbox';
 import { issueSetPassword } from './auth/setPasswordLink';
@@ -31,8 +32,11 @@ import type { ExpiryScope } from './teacherEnquiries';
  * subjects the parent ticked. Since CR-12 a parent's choice is a REQUEST per child that the
  * teacher accepts or declines; requests in any state give no access. Links that were already
  * active before CR-12 stay as they are (decision 4). Parents manage requests and links for their
- * own children only; every function takes the parent or teacher id from the server-side session
+ * own children only; every function takes the parent or teacher from the server-side session
  * and checks again here, and migration 0020 enforces the lifecycle in the database too.
+ * DB-ROLE-3 Stage B (0046): every change to a link goes through an actor-bound aa_security function with the
+ * session token, and R-9 Option A: that function writes the business audit row (one per link) in the same
+ * transaction. This module writes only refusals (outcome 'denied').
  * `teacherMaySee` is the single check that later features (books, bookings) must call.
  */
 
@@ -125,48 +129,42 @@ export async function expireLinkRequests(sql: Db, now: Date = new Date(), scope?
     return 0;
   }
   return inTx(sql, async (tx) => {
-    const rows = await tx<
-      Array<{
-        id: string;
-        teacher: string;
-        teacher_id: string;
-        parent: string | null;
-        email: string | null;
-        child: string;
-      }>
-    >`
-      WITH e AS (
-        UPDATE teacher_student_links l SET status = 'removed', removed_at = expires_at, ended_as = 'expired'
-        WHERE status = 'requested' AND expires_at <= ${now}
-          ${scope?.teacherId ? tx`AND l.teacher_id = ${scope.teacherId}` : tx``}
-          ${
-            scope?.parentId
-              ? tx`AND l.created_by_parent_id = ${scope.parentId}
-                   AND EXISTS (SELECT 1 FROM guardian_links g WHERE g.parent_id = ${scope.parentId}
-                                 AND g.student_id = l.student_id AND g.status = 'active')`
-              : tx``
-          }
-        RETURNING id, teacher_id, student_id, created_by_parent_id)
-      SELECT e.id, e.teacher_id, t.display_name AS teacher, p.display_name AS parent, p.email, c.display_name AS child
-      FROM e JOIN accounts t ON t.id = e.teacher_id JOIN accounts c ON c.id = e.student_id
-      LEFT JOIN accounts p ON p.id = e.created_by_parent_id AND p.status = 'active'`;
-    for (const r of rows) {
-      await writeAudit(
-        tx,
-        { type: 'LINK_REQUEST_EXPIRED', outcome: 'success', subjectId: r.teacher_id, details: { request: r.id } },
-        now,
-      );
-      if (r.email) {
+    // Stage B: each due request is expired by aa_security.link_system_step, which writes LINK_REQUEST_EXPIRED
+    // for it (R-9). Rows are locked in id order, as one UPDATE would lock them.
+    const due = await tx<Array<{ id: string }>>`
+      SELECT l.id FROM teacher_student_links l
+      WHERE l.status = 'requested' AND l.expires_at <= ${now}
+        ${scope?.teacherId ? tx`AND l.teacher_id = ${scope.teacherId}` : tx``}
+        ${
+          scope?.parentId
+            ? tx`AND l.created_by_parent_id = ${scope.parentId}
+                 AND EXISTS (SELECT 1 FROM guardian_links g WHERE g.parent_id = ${scope.parentId}
+                               AND g.student_id = l.student_id AND g.status = 'active')`
+            : tx``
+        }
+      ORDER BY l.id FOR UPDATE OF l`;
+    let expired = 0;
+    for (const d of due) {
+      const [step] = await tx<Array<{ done: boolean }>>`
+        SELECT aa_security.link_system_step(${d.id}, 'expire', NULL, ${now}) AS done`;
+      if (!step?.done) continue;
+      expired += 1;
+      const [r] = await tx<Array<{ teacher: string; parent: string | null; email: string | null; child: string }>>`
+        SELECT t.display_name AS teacher, p.display_name AS parent, p.email, c.display_name AS child
+        FROM teacher_student_links l JOIN accounts t ON t.id = l.teacher_id JOIN accounts c ON c.id = l.student_id
+        LEFT JOIN accounts p ON p.id = l.created_by_parent_id AND p.status = 'active'
+        WHERE l.id = ${d.id}`;
+      if (r?.email) {
         await queueEmail(tx, {
           to: r.email,
           template: 'parent_link_request_expired',
           payload: { name: firstName(r.parent), teacher: r.teacher, child: r.child },
-          dedupeKey: `link_request_expired:${r.id}`,
+          dedupeKey: `link_request_expired:${d.id}`,
         });
       }
-      await linkRequestExpired(tx, r.id, now);
+      await linkRequestExpired(tx, d.id, now);
     }
-    return rows.length;
+    return expired;
   });
 }
 
@@ -283,13 +281,17 @@ type SendOutcome = { created: string[]; skipped: string[] } | { wait: { childId:
  * this teacher is left as it is (board TR1 "nothing changes"). The 7-day wait after a decline is
  * checked here, for every route that creates a request, under the per-pair row lock.
  */
+/** Which parent action made a request: business context for its LINK_REQUEST_SENT row (never an actor). */
+type RequestContext = 'email' | 'new_account' | 'directory' | 'again' | 'change';
+
 async function sendRequests(
   tx: Db,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   picked: ChildSubjects[],
   status: 'pending' | 'requested',
   message: string | null,
+  context: RequestContext,
   now: Date,
 ): Promise<SendOutcome> {
   // Serialise requests for the same teacher and child (two tabs, or a double click).
@@ -317,14 +319,10 @@ async function sendRequests(
     fresh.push(c);
   }
   for (const c of fresh) {
-    const requestedAt = status === 'requested' ? now : null;
-    const expiresAt = status === 'requested' ? addDays(now, REQUEST_DAYS) : null;
-    const [row] = await tx<Array<{ id: string }>>`INSERT INTO teacher_student_links
-               (teacher_id, student_id, created_by_parent_id, source, status, subjects,
-                requested_at, expires_at, parent_message, created_at)
-             VALUES (${teacherId}, ${c.childId}, ${parentId}, 'parent_added', ${status}, ${unique(c.subjects)},
-                     ${requestedAt}, ${expiresAt}, ${message}, ${now})
-             RETURNING id`;
+    // Stage B: the parent is the session's account; the function writes LINK_REQUEST_SENT for this request (R-9).
+    const [row] = await tx<Array<{ id: string }>>`
+      SELECT aa_security.link_request_create(${actor.sessionToken}, ${teacherId}, ${c.childId}, ${unique(c.subjects)},
+               'parent_added', ${status}, ${REQUEST_DAYS}, ${message}, ${context}, ${now}) AS id`;
     created.push(c.childId);
     // CR-16 §3: a request that reaches the teacher tells them in AA Pro (held ones on approval).
     if (status === 'requested') await linkRequestReceived(tx, row!.id, now);
@@ -356,10 +354,11 @@ async function tellTeacher(tx: Db, teacherId: string, count: number, baseUrl: st
  */
 export async function addTeacher(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   input: { name: string; email: string; children: ChildSubjects[]; baseUrl: string; message?: string },
   now: Date = new Date(),
 ): Promise<AddTeacherResult> {
+  const parentId = actor.accountId;
   if (!UUID.test(parentId)) return { ok: false, reason: 'not_allowed' };
   const name = input.name.normalize('NFC').trim().replace(/\s+/g, ' ');
   if ([...name].length < 2 || [...name].length > 80) return { ok: false, reason: 'name' };
@@ -438,23 +437,13 @@ export async function addTeacher(
     }
 
     const status = outcome === 'sent' ? 'requested' : 'pending';
-    const sent = await sendRequests(tx, parentId, teacherId, picked, status, message, now);
+    const context = existing ? 'email' : 'new_account';
+    const sent = await sendRequests(tx, actor, teacherId, picked, status, message, context, now);
     if ('wait' in sent) {
       return refuseWait(tx, parentId, teacherId, teacherName, mine, sent.wait, now);
     }
     if (sent.created.length === 0) return { ok: false, reason: 'already', teacherName };
     if (outcome === 'sent') await tellTeacher(tx, teacherId, sent.created.length, input.baseUrl, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_SENT',
-        outcome: 'success',
-        actorId: parentId,
-        subjectId: teacherId,
-        details: { children: sent.created.length, status, newAccount: !existing },
-      },
-      now,
-    );
     return { ok: true, outcome, teacherName, expiresAt: outcome === 'sent' ? addDays(now, REQUEST_DAYS) : null };
   });
 }
@@ -498,12 +487,13 @@ export type DirectoryAddResult =
  */
 export async function addTeacherFromDirectory(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   children: ChildSubjects[],
   extra: { message?: string; baseUrl?: string } = {},
   now: Date = new Date(),
 ): Promise<DirectoryAddResult> {
+  const parentId = actor.accountId;
   if (!UUID.test(parentId)) return { ok: false, reason: 'not_allowed' };
   if (!UUID.test(teacherId)) return { ok: false, reason: 'not_listed' };
   const message = cleanText(extra.message ?? '', MESSAGE_MAX);
@@ -535,21 +525,10 @@ export async function addTeacherFromDirectory(
     if (!picked.every((c) => c.subjects.every((x) => teacher.teaches.includes(x)))) {
       return { ok: false, reason: 'not_taught', teacherName: teacher.name, teaches: teacher.teaches };
     }
-    const sent = await sendRequests(tx, parentId, teacherId, picked, 'requested', message, now);
+    const sent = await sendRequests(tx, actor, teacherId, picked, 'requested', message, 'directory', now);
     if ('wait' in sent) return refuseWait(tx, parentId, teacherId, teacher.name, mine, sent.wait, now);
     if (sent.created.length === 0) return { ok: false, reason: 'already', teacherName: teacher.name };
     await tellTeacher(tx, teacherId, sent.created.length, extra.baseUrl ?? '', now);
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_SENT',
-        outcome: 'success',
-        actorId: parentId,
-        subjectId: teacherId,
-        details: { children: sent.created.length, status: 'requested', newAccount: false, from: 'directory' },
-      },
-      now,
-    );
     return { ok: true, teacherName: teacher.name, expiresAt: addDays(now, REQUEST_DAYS) };
   });
 }
@@ -569,18 +548,18 @@ export type UpdateLinksResult =
  */
 export async function updateTeacherLinks(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   children: ChildSubjects[],
   now: Date = new Date(),
   baseUrl = '',
 ): Promise<UpdateLinksResult> {
-  if (!UUID.test(parentId) || !UUID.test(teacherId)) return { ok: false, reason: 'not_found' };
+  if (!UUID.test(actor.accountId) || !UUID.test(teacherId)) return { ok: false, reason: 'not_found' };
   // The whole transaction is re-run after 40P01/40001 (RD-1: it can deadlock with a teacher's
   // concept-diagram write that holds the same link rows). Every read, lock, wait rule and check
   // runs again on current data; audit, outbox and notification rows of a failed attempt were
   // rolled back with it, so each exists once after the attempt that commits.
-  const r = await withConflictRetry(() => updateTeacherLinksTx(sql, parentId, teacherId, children, now, baseUrl), {
+  const r = await withConflictRetry(() => updateTeacherLinksTx(sql, actor, teacherId, children, now, baseUrl), {
     label: 'teacher links change',
   });
   return r.ok ? r.value : { ok: false, reason: 'busy' };
@@ -588,12 +567,13 @@ export async function updateTeacherLinks(
 
 function updateTeacherLinksTx(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   children: ChildSubjects[],
   now: Date,
   baseUrl: string,
 ): Promise<UpdateLinksResult> {
+  const parentId = actor.accountId;
   return sql.begin(async (tx): Promise<UpdateLinksResult> => {
     const mine = await ownChildren(tx, parentId);
     if (mine.size === 0) return { ok: false, reason: 'not_allowed' };
@@ -604,7 +584,7 @@ function updateTeacherLinksTx(
     if (live.length === 0) return { ok: false, reason: 'not_found' };
     const picked = children.filter((c) => c.subjects.length > 0);
     if (picked.length === 0) {
-      await removeLinks(tx, parentId, teacherId, live, now);
+      await removeLinks(tx, actor, teacherId, live, now);
       return { ok: true, removed: true, requested: 0 };
     }
     const problem = checkChoice(mine, picked);
@@ -620,7 +600,16 @@ function updateTeacherLinksTx(
     const byChild = new Map(live.map((l) => [l.student_id, l]));
     const fresh = picked.filter((c) => !byChild.has(c.childId));
     // New children become requests (to the teacher once approved, otherwise waiting for approval).
-    const sent = await sendRequests(tx, parentId, teacherId, fresh, teacher?.ok ? 'requested' : 'pending', null, now);
+    const sent = await sendRequests(
+      tx,
+      actor,
+      teacherId,
+      fresh,
+      teacher?.ok ? 'requested' : 'pending',
+      null,
+      'change',
+      now,
+    );
     if ('wait' in sent) {
       await refuseWait(tx, parentId, teacherId, '', mine, sent.wait, now);
       return { ok: false, reason: 'wait', child: mine.get(sent.wait.childId)?.name ?? '', until: sent.wait.until };
@@ -628,7 +617,7 @@ function updateTeacherLinksTx(
     const keep = new Set(picked.map((c) => c.childId));
     await removeLinks(
       tx,
-      parentId,
+      actor,
       teacherId,
       live.filter((l) => !keep.has(l.student_id)),
       now,
@@ -637,7 +626,8 @@ function updateTeacherLinksTx(
     for (const c of picked) {
       const l = byChild.get(c.childId);
       if (l && unique(l.subjects).join() !== unique(c.subjects).join()) {
-        await tx`UPDATE teacher_student_links SET subjects = ${unique(c.subjects)} WHERE id = ${l.id}`;
+        // Stage B: TEACHER_LINK_CHANGED for this link is written by the function (R-9).
+        await tx`SELECT aa_security.link_set_subjects(${actor.sessionToken}, ${l.id}, ${unique(c.subjects)}, ${now})`;
         // OD-A: only the subjects this parent unticked on an active link (a waiting request has no lessons).
         const gone = l.subjects.filter((x) => !c.subjects.includes(x));
         if (l.status === 'active' && gone.length) unticked.push({ childId: c.childId, subjects: gone });
@@ -648,17 +638,6 @@ function updateTeacherLinksTx(
     // (Removed children were handled by removeLinks above.)
     await closeLessonsWithoutLink(tx, { teacherId }, now, { keepSoonFor: { parentId, scope: unticked } });
     if (teacher?.ok) await tellTeacher(tx, teacherId, sent.created.length, baseUrl, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'TEACHER_LINK_CHANGED',
-        outcome: 'success',
-        actorId: parentId,
-        subjectId: teacherId,
-        details: { children: picked.length, newRequests: sent.created.length },
-      },
-      now,
-    );
     return { ok: true, removed: false, requested: sent.created.length };
   });
 }
@@ -666,13 +645,13 @@ function updateTeacherLinksTx(
 /** "Remove teacher" / "Cancel request" (board 57): ends every link and request for this parent's children. */
 export async function removeTeacher(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   now: Date = new Date(),
 ): Promise<{ ok: true } | { ok: false; reason: 'not_found' | 'busy' }> {
-  if (!UUID.test(parentId) || !UUID.test(teacherId)) return { ok: false, reason: 'not_found' };
+  if (!UUID.test(actor.accountId) || !UUID.test(teacherId)) return { ok: false, reason: 'not_found' };
   // Whole transaction re-run after 40P01/40001, as updateTeacherLinks.
-  const r = await withConflictRetry(() => removeTeacherTx(sql, parentId, teacherId, now), {
+  const r = await withConflictRetry(() => removeTeacherTx(sql, actor, teacherId, now), {
     label: 'teacher removal',
   });
   return r.ok ? r.value : { ok: false, reason: 'busy' };
@@ -680,17 +659,17 @@ export async function removeTeacher(
 
 function removeTeacherTx(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   now: Date,
 ): Promise<{ ok: true } | { ok: false; reason: 'not_found' }> {
   return sql.begin(async (tx) => {
-    const mine = await ownChildren(tx, parentId);
+    const mine = await ownChildren(tx, actor.accountId);
     const live = await tx<Array<{ id: string; student_id: string; status: LiveStatus }>>`
       SELECT id, student_id, status FROM teacher_student_links
       WHERE teacher_id = ${teacherId} AND status <> 'removed' AND student_id = ANY(${[...mine.keys()]}) FOR UPDATE`;
     if (live.length === 0) return { ok: false as const, reason: 'not_found' as const };
-    await removeLinks(tx, parentId, teacherId, live, now);
+    await removeLinks(tx, actor, teacherId, live, now);
     return { ok: true as const };
   });
 }
@@ -700,13 +679,13 @@ export type WithdrawResult = { ok: true } | { ok: false; reason: 'not_found' | '
 /** FR-038.7 / TR2: the parent withdraws one waiting request. It can never be accepted afterwards. */
 export async function withdrawLinkRequest(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   linkId: string,
   now: Date = new Date(),
 ): Promise<WithdrawResult> {
-  if (!UUID.test(parentId) || !UUID.test(linkId)) return { ok: false, reason: 'not_found' };
+  if (!UUID.test(actor.accountId) || !UUID.test(linkId)) return { ok: false, reason: 'not_found' };
   return sql.begin(async (tx): Promise<WithdrawResult> => {
-    const mine = await ownChildren(tx, parentId);
+    const mine = await ownChildren(tx, actor.accountId);
     const [row] = await tx<Array<{ id: string; teacher_id: string; status: string; expires_at: Date | null }>>`
       SELECT id, teacher_id, status, expires_at FROM teacher_student_links
       WHERE id = ${linkId} AND student_id = ANY(${[...mine.keys()]}) FOR UPDATE`;
@@ -716,7 +695,7 @@ export async function withdrawLinkRequest(
       return { ok: false, reason: 'answered' };
     }
     if (row.status !== 'pending' && row.status !== 'requested') return { ok: false, reason: 'answered' };
-    await removeLinks(tx, parentId, row.teacher_id, [{ id: row.id, status: row.status }], now);
+    await removeLinks(tx, actor, row.teacher_id, [{ id: row.id, status: row.status }], now);
     return { ok: true };
   });
 }
@@ -733,11 +712,12 @@ export type ResendResult =
  */
 export async function resendLinkRequest(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   linkId: string,
   baseUrl: string,
   now: Date = new Date(),
 ): Promise<ResendResult> {
+  const parentId = actor.accountId;
   if (!UUID.test(parentId) || !UUID.test(linkId)) return { ok: false, reason: 'not_found' };
   return sql.begin(async (tx): Promise<ResendResult> => {
     const mine = await ownChildren(tx, parentId);
@@ -765,11 +745,12 @@ export async function resendLinkRequest(
     if (subjects.length === 0) return { ok: false, reason: 'subjects' };
     const sent = await sendRequests(
       tx,
-      parentId,
+      actor,
       row.teacher_id,
       [{ childId: row.student_id, subjects }],
       approved ? 'requested' : 'pending',
       null,
+      'again',
       now,
     );
     if ('wait' in sent) {
@@ -778,65 +759,35 @@ export async function resendLinkRequest(
     }
     if (sent.created.length === 0) return { ok: false, reason: 'already' };
     if (approved) await tellTeacher(tx, row.teacher_id, 1, baseUrl, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_SENT',
-        outcome: 'success',
-        actorId: parentId,
-        subjectId: row.teacher_id,
-        details: { children: 1, status: approved ? 'requested' : 'pending', again: true },
-      },
-      now,
-    );
     return { ok: true, teacherName: row.name, outcome: approved ? 'sent' : 'waiting_approval' };
   });
 }
 
 async function removeLinks(
   tx: Db,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   links: Array<{ id: string; status: string }>,
   now: Date,
 ): Promise<void> {
   if (links.length === 0) return;
-  const active = links.filter((l) => l.status === 'active').map((l) => l.id);
-  const waiting = links.filter((l) => l.status !== 'active').map((l) => l.id);
+  const parentId = actor.accountId;
+  // Stage B: each link ends through aa_security.link_end_by_parent, which writes TEACHER_LINK_REMOVED (active
+  // link) or LINK_REQUEST_WITHDRAWN (waiting request) for it (R-9: one row per link).
+  const active: string[] = [];
+  for (const l of [...links].sort((a, b) => a.id.localeCompare(b.id))) {
+    const [r] = await tx<Array<{ ended: string }>>`
+      SELECT aa_security.link_end_by_parent(${actor.sessionToken}, ${l.id}, ${now}) AS ended`;
+    if (r?.ended === 'removed') active.push(l.id);
+  }
   if (active.length) {
-    await tx`UPDATE teacher_student_links SET status = 'removed', removed_at = ${now} WHERE id = ANY(${active})`;
-    await writeAudit(
-      tx,
-      {
-        type: 'TEACHER_LINK_REMOVED',
-        outcome: 'success',
-        actorId: parentId,
-        subjectId: teacherId,
-        details: { children: active.length },
-      },
-      now,
-    ); // D3A-24 with OC-53 Option A: AA Pro closes requests and cancels that child's upcoming lessons
+    // D3A-24 with OC-53 Option A: AA Pro closes requests and cancels that child's upcoming lessons
     // with this teacher, except lessons starting within the next 30 minutes, which stay scheduled.
     const children = await tx<Array<{ student_id: string }>>`
       SELECT student_id FROM teacher_student_links WHERE id = ANY(${active})`;
     await closeLessonsWithoutLink(tx, { teacherId }, now, {
       keepSoonFor: { parentId, scope: children.map((c) => ({ childId: c.student_id })) },
     });
-  }
-  if (waiting.length) {
-    await tx`UPDATE teacher_student_links SET status = 'removed', removed_at = ${now}, ended_as = 'withdrawn'
-             WHERE id = ANY(${waiting})`;
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_WITHDRAWN',
-        outcome: 'success',
-        actorId: parentId,
-        subjectId: teacherId,
-        details: { children: waiting.length },
-      },
-      now,
-    );
   }
   // A teacher this parent added, still waiting, with no password and no other link left: the
   // approval request is withdrawn so it does not stay in the admin queue (Claude's reading).
@@ -888,13 +839,10 @@ export async function revalidateTeacherLinks(
   for (const l of links) {
     const keep = l.subjects.filter((x) => teaches.includes(x));
     const dropped = l.subjects.filter((x) => !teaches.includes(x));
+    // Stage B: narrowing (end or fewer subjects) and sending run in aa_security.link_system_step, which writes
+    // TEACHER_LINK_ENDED_SUBJECTS, TEACHER_LINK_SUBJECTS_REDUCED or LINK_REQUEST_SENT for this link (R-9).
+    if (dropped.length) await tx`SELECT aa_security.link_system_step(${l.id}, 'narrow', NULL, ${now})`;
     if (keep.length === 0) {
-      await tx`UPDATE teacher_student_links SET status = 'removed', removed_at = ${now} WHERE id = ${l.id}`;
-      await writeAudit(
-        tx,
-        { type: 'TEACHER_LINK_ENDED_SUBJECTS', outcome: 'success', subjectId: teacherId, details: { link: l.id } },
-        now,
-      );
       if (l.parent_email) {
         await queueEmail(tx, {
           to: l.parent_email,
@@ -910,15 +858,13 @@ export async function revalidateTeacherLinks(
       }
       continue;
     }
-    if (dropped.length) {
-      await tx`UPDATE teacher_student_links SET subjects = ${keep} WHERE id = ${l.id}`;
-    }
     if (opts.activate && l.status === 'pending') {
-      await tx`UPDATE teacher_student_links
-               SET status = 'requested', requested_at = ${now}, expires_at = ${addDays(now, REQUEST_DAYS)}
-               WHERE id = ${l.id}`;
-      sentToTeacher += 1;
-      await linkRequestReceived(tx, l.id, now);
+      const [step] = await tx<Array<{ done: boolean }>>`
+        SELECT aa_security.link_system_step(${l.id}, 'send', ${REQUEST_DAYS}, ${now}) AS done`;
+      if (step?.done) {
+        sentToTeacher += 1;
+        await linkRequestReceived(tx, l.id, now);
+      }
     }
     if (dropped.length && l.parent_email) {
       await queueEmail(tx, {
@@ -932,16 +878,6 @@ export async function revalidateTeacherLinks(
         },
         dedupeKey: `link_reduced:${l.id}:${now.getTime()}`,
       });
-      await writeAudit(
-        tx,
-        {
-          type: 'TEACHER_LINK_SUBJECTS_REDUCED',
-          outcome: 'success',
-          subjectId: teacherId,
-          details: { link: l.id, removed: dropped.join(',') },
-        },
-        now,
-      );
     }
     if (opts.activate && l.parent_email && !told.has(l.parent_email)) {
       told.add(l.parent_email);
@@ -957,19 +893,7 @@ export async function revalidateTeacherLinks(
       });
     }
   }
-  if (sentToTeacher > 0) {
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_SENT',
-        outcome: 'success',
-        subjectId: teacherId,
-        details: { children: sentToTeacher, status: 'requested', onApproval: true },
-      },
-      now,
-    );
-    await tellTeacher(tx, teacherId, sentToTeacher, opts.baseUrl, now);
-  } // D3A-24: a link or subject that ended because of the teacher's approved subjects ends its lessons.
+  if (sentToTeacher > 0) await tellTeacher(tx, teacherId, sentToTeacher, opts.baseUrl, now); // D3A-24: a link or subject that ended because of the teacher's approved subjects ends its lessons.
   await closeLessonsWithoutLink(tx, { teacherId }, now);
 }
 
@@ -1130,11 +1054,12 @@ async function refuseAnswer(
 /** FR-038.4 / TR4: the teacher accepts one child. Access starts for that child and those subjects only. */
 export async function acceptLinkRequest(
   sql: Sql,
-  teacherId: string,
+  actor: UserActor,
   linkId: string,
   baseUrl: string,
   now: Date = new Date(),
 ): Promise<AcceptResult> {
+  const teacherId = actor.accountId;
   return sql.begin(async (tx): Promise<AcceptResult> => {
     const locked = await lockRequest(tx, teacherId, linkId, now);
     if ('reason' in locked) {
@@ -1147,18 +1072,8 @@ export async function acceptLinkRequest(
       await refuseAnswer(tx, teacherId, linkId, 'accept', 'not_taught', now);
       return { ok: false, reason: 'not_taught' };
     }
-    await tx`UPDATE teacher_student_links SET status = 'active', answered_at = ${now} WHERE id = ${row.id}`;
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_ACCEPTED',
-        outcome: 'success',
-        actorId: teacherId,
-        subjectId: row.student_id,
-        details: { request: row.id, subjects: row.subjects.join(',') },
-      },
-      now,
-    );
+    // Stage B: the teacher is the session's account; the function writes LINK_REQUEST_ACCEPTED (R-9).
+    await tx`SELECT aa_security.link_accept(${actor.sessionToken}, ${row.id}, ${now})`;
     const [teacher] = await tx<
       Array<{ name: string }>
     >`SELECT display_name AS name FROM accounts WHERE id = ${teacherId}`;
@@ -1189,12 +1104,13 @@ export async function acceptLinkRequest(
 /** FR-038.5 / TR4: the teacher declines one child with a reason; never any access. */
 export async function declineLinkRequest(
   sql: Sql,
-  teacherId: string,
+  actor: UserActor,
   linkId: string,
   input: { reason: string; note?: string },
   baseUrl: string,
   now: Date = new Date(),
 ): Promise<DeclineResult> {
+  const teacherId = actor.accountId;
   if (!isDeclineReason(input.reason)) return { ok: false, reason: 'invalid' };
   const note = cleanText(input.note ?? '', DECLINE_NOTE_MAX);
   if (note === 'too_long') return { ok: false, reason: 'invalid' };
@@ -1206,22 +1122,9 @@ export async function declineLinkRequest(
       return { ok: false, reason: locked.reason };
     }
     const { row } = locked;
-    await tx`UPDATE teacher_student_links
-             SET status = 'removed', removed_at = ${now}, answered_at = ${now}, ended_as = 'declined',
-                 decline_reason = ${reason}, decline_note = ${note}
-             WHERE id = ${row.id}`;
-    // The reason is audited; the free-text note is not (FR-038.12).
-    await writeAudit(
-      tx,
-      {
-        type: 'LINK_REQUEST_DECLINED',
-        outcome: 'success',
-        actorId: teacherId,
-        subjectId: row.student_id,
-        details: { request: row.id, reason },
-      },
-      now,
-    );
+    // Stage B: the function writes LINK_REQUEST_DECLINED with the reason; the free-text note is never audited
+    // (FR-038.12; R-9).
+    await tx`SELECT aa_security.link_decline(${actor.sessionToken}, ${row.id}, ${reason}, ${note}, ${now})`;
     const [teacher] = await tx<
       Array<{ name: string }>
     >`SELECT display_name AS name FROM accounts WHERE id = ${teacherId}`;

@@ -23,7 +23,7 @@ import {
 } from '@/server/proposals';
 import { CLOSE_NOW_WAIT_MS, closeLessonsWithoutLink } from '@/server/lessons';
 import { removeTeacher } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
+import { activeLink, createAdult, createChild, privilegedActor, testDb, uniq, userActor } from './helpers';
 
 /**
  * TL-3 application layer (stage 3, authorised 29 Oct 2026, 20:33 IST) on the throw-away database
@@ -477,7 +477,7 @@ describe('TL-3 server: withdraw, expiry, link ends (D-TLS-2, D-TLS-5, D-TLS-13)'
   it('(P) when the parent removes the teacher, open proposals close as "link ended" (D-TLS-13)', async () => {
     const f = await family();
     const id = await proposed(f, at(0));
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     expect(await row(id)).toMatchObject({ status: 'declined', closed_by: 'aa_pro', close_reason: 'link_ended' });
     expect((await notes(f.parent2, id)).map((n) => n.type)).toContain('lesson_proposal_closed');
     expect(await answerProposal(sql, f.parent, id, 'accept')).toEqual({ ok: false, reason: 'closed' });

@@ -7,6 +7,7 @@ import { dayAndTime, MESSAGE_MAX } from '@/lib/linkRequests';
 import { db } from '@/server/db/client';
 import { allowMeetingLinks, stopMeetingLinks } from '@/server/meetingLinks';
 import { siteBaseUrl } from '@/server/requestInfo';
+import type { UserActor } from '@/server/auth/actor';
 import { getRealSession } from '@/server/session';
 import {
   addTeacher,
@@ -34,14 +35,16 @@ const str = (fd: FormData, key: string) => {
   return typeof v === 'string' ? v : '';
 };
 
-async function parentSession(): Promise<{ id: string; timeZone: string }> {
+/** Stage B: the actor carries the session token, which the database functions check again (UserActor). */
+async function parentSession(): Promise<{ id: string; timeZone: string; actor: UserActor }> {
   const real = await getRealSession();
   if (!real || real.session.role !== 'parent' || real.session.status !== 'active') redirect('/sign-in');
-  return { id: real.session.accountId, timeZone: real.session.timeZone };
+  const actor = { accountId: real.session.accountId, sessionToken: real.token };
+  return { id: actor.accountId, timeZone: real.session.timeZone, actor };
 }
 
-async function parentId(): Promise<string> {
-  return (await parentSession()).id;
+async function parentActor(): Promise<UserActor> {
+  return (await parentSession()).actor;
 }
 
 const MESSAGE_TOO_LONG = `Keep the message to ${MESSAGE_MAX} characters or fewer.`;
@@ -69,7 +72,7 @@ export async function addTeacherAction(_prev: TeacherFormState, fd: FormData): P
   const parent = await parentSession();
   const { choice, picks } = readPicks(fd);
   const values = { name: str(fd, 'name'), email: str(fd, 'email'), message: str(fd, 'message'), picks };
-  const r = await addTeacher(db(), parent.id, {
+  const r = await addTeacher(db(), parent.actor, {
     name: values.name,
     email: values.email,
     message: values.message,
@@ -122,7 +125,7 @@ export async function addFromDirectoryAction(_prev: TeacherFormState, fd: FormDa
   const teacherId = str(fd, 'teacherId');
   const { choice, picks } = readPicks(fd);
   const message = str(fd, 'message');
-  const r = await addTeacherFromDirectory(db(), parent.id, teacherId, choice, {
+  const r = await addTeacherFromDirectory(db(), parent.actor, teacherId, choice, {
     message,
     baseUrl: await siteBaseUrl(),
   });
@@ -164,7 +167,7 @@ export async function updateLinksAction(_prev: TeacherFormState, fd: FormData): 
   const parent = await parentSession();
   const teacherId = str(fd, 'teacherId');
   const { choice, picks } = readPicks(fd);
-  const r = await updateTeacherLinks(db(), parent.id, teacherId, choice, new Date(), await siteBaseUrl());
+  const r = await updateTeacherLinks(db(), parent.actor, teacherId, choice, new Date(), await siteBaseUrl());
   if (r.ok) {
     revalidatePath('/parent/teachers');
     redirect(`/parent/teachers?done=${r.removed ? 'removed' : r.requested ? 'changed_requested' : 'changed'}`);
@@ -184,7 +187,7 @@ export async function updateLinksAction(_prev: TeacherFormState, fd: FormData): 
 }
 
 export async function removeTeacherAction(_prev: TeacherFormState, fd: FormData): Promise<TeacherFormState> {
-  const parent = await parentId();
+  const parent = await parentActor();
   const r = await removeTeacher(db(), parent, str(fd, 'teacherId'));
   if (r.ok) {
     revalidatePath('/parent/teachers');
@@ -196,7 +199,7 @@ export async function removeTeacherAction(_prev: TeacherFormState, fd: FormData)
 
 /** TR2 "Withdraw request": one waiting request, after a confirmation. */
 export async function withdrawRequestAction(_prev: TeacherFormState, fd: FormData): Promise<TeacherFormState> {
-  const parent = await parentId();
+  const parent = await parentActor();
   const r = await withdrawLinkRequest(db(), parent, str(fd, 'requestId'));
   if (r.ok) {
     revalidatePath('/parent/teachers');
@@ -214,7 +217,7 @@ export async function withdrawRequestAction(_prev: TeacherFormState, fd: FormDat
 /** TR2 "Send again": after an expiry, a withdrawal, or once the 7-day wait after a decline is over. */
 export async function resendRequestAction(_prev: TeacherFormState, fd: FormData): Promise<TeacherFormState> {
   const parent = await parentSession();
-  const r = await resendLinkRequest(db(), parent.id, str(fd, 'requestId'), await siteBaseUrl());
+  const r = await resendLinkRequest(db(), parent.actor, str(fd, 'requestId'), await siteBaseUrl());
   if (r.ok) {
     revalidatePath('/parent/teachers');
     redirect(`/parent/teachers?done=${r.outcome}&who=${encodeURIComponent(r.teacherName)}`);
@@ -242,7 +245,7 @@ export async function resendRequestAction(_prev: TeacherFormState, fd: FormData)
  * Either parent may do either; it takes effect at once and the other parent is told.
  */
 export async function meetingPermissionAction(_prev: TeacherFormState, fd: FormData): Promise<TeacherFormState> {
-  const id = await parentId();
+  const id = await parentActor();
   const teacherId = str(fd, 'teacherId');
   const childId = str(fd, 'childId');
   const allow = str(fd, 'choice') === 'allow';

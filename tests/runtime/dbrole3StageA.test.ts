@@ -192,6 +192,8 @@ describe('DB-ROLE-3 Stage A positive: what the application does still works (P3)
   });
 });
 
+// Under the Stage A grants of this file. Under the Stage B grants the same statements are refused: SB-N01 (G3-B1)
+// and SB-N05 (G3-B3) in dbrole3StageB.test.ts, and the CI entry "DB-ROLE-2 + Stage B" runs the whole suite so.
 describe('DB-ROLE-3: gaps Stage A does not close (stay visible until Stage B)', () => {
   it('G3-B1 the runtime can still create a request and activate it for any guardian and active teacher', async () => {
     const f = await family();

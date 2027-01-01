@@ -6,7 +6,6 @@ import { writeAudit } from './auth/audit';
 import { queueEmail, windowBucket } from './auth/outbox';
 import { generatePassphrase } from './auth/passphrase';
 import { checkNewPassword, type CredentialProblem, hashPassword, verifyPassword } from './auth/password';
-import { revokeAllSessions } from './auth/sessions';
 import {
   checkThrottle,
   clearAccountLock,
@@ -372,19 +371,9 @@ export async function resetChildPassword(
     const g = await guard(tx, actor, childId, 'reset', now);
     if (!g.ok) return g;
     await tx`SELECT aa_security.child_set_password(${actor.parentId}, ${childId}, ${passwordHash}, ${now})`;
-    const revoked = await revokeAllSessions(tx, childId, now);
+    // Stage B (R-8): the database ends the child's sessions and writes CHILD_SESSIONS_REVOKED {reason, count}.
+    await tx`SELECT aa_security.child_sessions_revoke(${actor.parentId}, ${childId}, 'reset', ${now})`;
     await clearAccountLock(tx, 'username', g.child.username);
-    await writeAudit(
-      tx,
-      {
-        type: 'CHILD_SESSIONS_REVOKED',
-        outcome: 'success',
-        actorId: actor.parentId,
-        subjectId: childId,
-        details: { reason: 'reset', count: revoked },
-      },
-      now,
-    );
     await notifyParent(
       tx,
       actor.parentId,
@@ -433,19 +422,10 @@ export async function signOutChildEverywhere(
   return sql.begin(async (tx) => {
     const g = await guard(tx, actor, childId, 'sign_out', now);
     if (!g.ok) return g;
-    const count = await revokeAllSessions(tx, childId, now);
-    await writeAudit(
-      tx,
-      {
-        type: 'CHILD_SESSIONS_REVOKED',
-        outcome: 'success',
-        actorId: actor.parentId,
-        subjectId: childId,
-        details: { reason: 'parent_request', count },
-      },
-      now,
-    );
-    return { ok: true as const, count };
+    // Stage B (R-8): the database ends the sessions and writes CHILD_SESSIONS_REVOKED {reason, count}.
+    const [row] = await tx<Array<{ n: number }>>`
+      SELECT aa_security.child_sessions_revoke(${actor.parentId}, ${childId}, 'parent_request', ${now}) AS n`;
+    return { ok: true as const, count: row!.n };
   });
 }
 
@@ -460,8 +440,8 @@ export async function setChildPaused(
   return sql.begin(async (tx) => {
     const g = await guard(tx, actor, childId, paused ? 'pause' : 'resume', now);
     if (!g.ok) return g;
+    // Stage B (R-8): pausing also ends the child's sessions inside the function (CHILD_PAUSED covers it).
     await tx`SELECT aa_security.child_set_paused(${actor.parentId}, ${childId}, ${paused}, ${now})`;
-    if (paused) await revokeAllSessions(tx, childId, now);
     return { ok: true as const };
   });
 }

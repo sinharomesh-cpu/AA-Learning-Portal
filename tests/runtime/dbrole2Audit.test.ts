@@ -478,7 +478,8 @@ describe('AX: a change cannot commit without its audit row', () => {
       'session_lookup',
       'session_touch',
       'session_revoke',
-      'session_revoke_account',
+      // Stage B (0046, R-8): session_revoke_account is no longer granted; every account-wide revocation the runtime
+      // can reach goes through aa_security.sessions_revoke(), which writes SESSIONS_REVOKED / CHILD_SESSIONS_REVOKED.
       'mfa_enrol_start',
       'mfa_pending_secret',
       'mfa_enrol_state', // R-3 (0043): read-only
@@ -489,7 +490,10 @@ describe('AX: a change cannot commit without its audit row', () => {
         (x) =>
           !unaudited.includes(x.f) &&
           !x.body.includes('aa_security.audit(') &&
-          !x.body.includes('aa_security.window_open('),
+          !x.body.includes('aa_security.window_open(') &&
+          // Stage B (0046) with R-9 Option A: the relationship functions write their own business rows, so no
+          // Stage B function is exempt here any more.
+          !x.body.includes('aa_security.sessions_revoke('),
       )
       .map((x) => x.f);
     expect(missing).toEqual([]);

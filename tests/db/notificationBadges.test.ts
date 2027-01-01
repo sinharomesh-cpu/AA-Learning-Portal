@@ -8,7 +8,7 @@ import { answerRate, counterRate, withdrawRate } from '@/server/rateNegotiations
 import { answerEnquiry, withdrawEnquiry } from '@/server/teacherEnquiries';
 import { acceptLinkRequest, declineLinkRequest, withdrawLinkRequest } from '@/server/teacherLinks';
 import { renewListing } from '@/server/teacherListings';
-import { createAdult, createChild, testDb, uniq } from './helpers';
+import { createAdult, createChild, testDb, uniq, userActor } from './helpers';
 import {
   BASE,
   DAY,
@@ -51,11 +51,11 @@ describe('teacher badges (AC-10, AC-11, AC-12, AC-15, AC-16)', () => {
     const ids = [];
     for (const f of fams) ids.push(await requestLink(sql, t, f, T0));
     expect(await students()).toBe(4);
-    await acceptLinkRequest(sql, t.id, ids[0]!, BASE, at(1));
+    await acceptLinkRequest(sql, await userActor(sql, t.id), ids[0]!, BASE, at(1));
     expect(await students()).toBe(3);
-    await declineLinkRequest(sql, t.id, ids[1]!, { reason: 'no_time' }, BASE, at(1));
+    await declineLinkRequest(sql, await userActor(sql, t.id), ids[1]!, { reason: 'no_time' }, BASE, at(1));
     expect(await students()).toBe(2);
-    expect(await withdrawLinkRequest(sql, fams[2]!.parent, ids[2]!, at(1))).toEqual({ ok: true });
+    expect(await withdrawLinkRequest(sql, await userActor(sql, fams[2]!.parent), ids[2]!, at(1))).toEqual({ ok: true });
     expect(await students()).toBe(1);
     // Expiry by time: gone from the badge at the expiry instant, before any sweep (AC-16).
     expect(await students(at(14))).toBe(0);
@@ -176,7 +176,7 @@ describe('badges come from records only (AC-14, AC-16, AC-64)', () => {
       await sql`INSERT INTO teacher_student_links (teacher_id, student_id, created_by_parent_id, source, status, subjects)
                 VALUES (${t.id}, ${d!.child}, ${d!.parent}, 'parent_added', 'pending', ${['maths']})`;
       const l = await requestLink(sql, t, b!, T0, ['english']);
-      await acceptLinkRequest(sql, t.id, l, BASE, T0);
+      await acceptLinkRequest(sql, await userActor(sql, t.id), l, BASE, T0);
       // Rate proposals: one on the teacher's turn, one on the parent's turn.
       await propose(sql, t, a!, T0);
       const r = await propose(sql, t, b!, T0);

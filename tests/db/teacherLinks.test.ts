@@ -13,7 +13,7 @@ import {
   teacherMaySee,
   updateTeacherLinks,
 } from '@/server/teacherLinks';
-import { createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
+import { createAdult, createChild, privilegedActor, testDb, uniq, userActor } from './helpers';
 
 /** PR2: parent–teacher linking (boards 57, 58, M-25; OC-36, OC-41, OC-62, OC-72). */
 const sql = testDb();
@@ -73,7 +73,7 @@ async function sendProfile(teacherId: string, subjects: string[]) {
 /** The teacher accepts every waiting request (CR-12): links start only then. */
 async function acceptAll(teacherId: string) {
   for (const r of await listLinkRequests(sql, teacherId, T0)) {
-    const a = await acceptLinkRequest(sql, teacherId, r.id, BASE, T0);
+    const a = await acceptLinkRequest(sql, await userActor(sql, teacherId), r.id, BASE, T0);
     if (!a.ok) throw new Error(JSON.stringify(a));
   }
 }
@@ -90,7 +90,7 @@ describe('adding a teacher (board 58)', () => {
     const t = await approvedTeacher();
     const r = await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       {
         name: 'Rao',
         email: t.email.toUpperCase(),
@@ -117,7 +117,7 @@ describe('adding a teacher (board 58)', () => {
     const address = email('new');
     const r = await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Teacher H. Kapoor', email: address, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
       T0,
     );
@@ -177,7 +177,7 @@ describe('adding a teacher (board 58)', () => {
     const address = email('rej');
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Teacher J. Singh', email: address, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
       T0,
     );
@@ -198,7 +198,7 @@ describe('adding a teacher (board 58)', () => {
     expect(
       await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         { name: 'Again', email: address, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
         T0,
       ),
@@ -209,8 +209,8 @@ describe('adding a teacher (board 58)', () => {
     const { parent, kiran } = await family();
     const other = await family();
     const t = await approvedTeacher();
-    const add = (children: Array<{ childId: string; subjects: string[] }>) =>
-      addTeacher(sql, parent, { name: 'Rao', email: t.email, children, baseUrl: BASE }, T0);
+    const add = async (children: Array<{ childId: string; subjects: string[] }>) =>
+      addTeacher(sql, await userActor(sql, parent), { name: 'Rao', email: t.email, children, baseUrl: BASE }, T0);
     expect(await add([{ childId: other.kiran, subjects: ['science'] }])).toEqual({ ok: false, reason: 'not_allowed' });
     expect(await add([{ childId: kiran, subjects: ['hindi'] }])).toEqual({ ok: false, reason: 'subjects' });
     expect(await add([{ childId: kiran, subjects: ['astrology'] }])).toEqual({ ok: false, reason: 'subjects' });
@@ -226,7 +226,7 @@ describe('adding a teacher (board 58)', () => {
     expect(
       await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         { name: 'Someone', email: row!.email, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
         T0,
       ),
@@ -241,10 +241,16 @@ describe('adding a teacher (board 58)', () => {
     const t = await approvedTeacher();
     const input = { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science'] }], baseUrl: BASE };
     for (const actor of [kiran, t.id]) {
-      expect(await addTeacher(sql, actor, input, T0)).toEqual({ ok: false, reason: 'not_allowed' });
+      expect(await addTeacher(sql, await userActor(sql, actor), input, T0)).toEqual({
+        ok: false,
+        reason: 'not_allowed',
+      });
     }
     await sql`UPDATE accounts SET status = 'deactivated', status_reason = 'Test' WHERE id = ${parent}`;
-    expect(await addTeacher(sql, parent, input, T0)).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await addTeacher(sql, await userActor(sql, parent), input, T0)).toEqual({
+      ok: false,
+      reason: 'not_allowed',
+    });
   });
 
   it(`limits new teacher accounts to ${NEW_TEACHERS_PER_DAY} a day per parent`, async () => {
@@ -252,7 +258,7 @@ describe('adding a teacher (board 58)', () => {
     for (let i = 0; i < NEW_TEACHERS_PER_DAY; i++) {
       const r = await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         {
           name: `Teacher ${i}`,
           email: email(`bulk${i}`),
@@ -266,7 +272,7 @@ describe('adding a teacher (board 58)', () => {
     expect(
       await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         { name: 'One more', email: email('bulk'), children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
         T0,
       ),
@@ -280,7 +286,7 @@ describe('changing and removing links (board 57)', () => {
     const t = await approvedTeacher();
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science', 'maths'] }], baseUrl: BASE },
       T0,
     );
@@ -288,7 +294,7 @@ describe('changing and removing links (board 57)', () => {
     expect(
       await updateTeacherLinks(
         sql,
-        parent,
+        await userActor(sql, parent),
         t.id,
         [
           { childId: kiran, subjects: ['science'] },
@@ -303,14 +309,26 @@ describe('changing and removing links (board 57)', () => {
     await acceptAll(t.id);
     expect(await teacherMaySee(sql, t.id, meera, 'science')).toBe(true);
 
-    expect(await updateTeacherLinks(sql, parent, t.id, [{ childId: meera, subjects: ['science'] }], T0)).toEqual({
+    expect(
+      await updateTeacherLinks(
+        sql,
+        await userActor(sql, parent),
+        t.id,
+        [{ childId: meera, subjects: ['science'] }],
+        T0,
+      ),
+    ).toEqual({
       ok: true,
       removed: false,
       requested: 0,
     });
     expect(await teacherMaySee(sql, t.id, kiran)).toBe(false);
 
-    expect(await updateTeacherLinks(sql, parent, t.id, [], T0)).toEqual({ ok: true, removed: true, requested: 0 });
+    expect(await updateTeacherLinks(sql, await userActor(sql, parent), t.id, [], T0)).toEqual({
+      ok: true,
+      removed: true,
+      requested: 0,
+    });
     expect(await teacherMaySee(sql, t.id, meera)).toBe(false);
     expect(await listMyTeachers(sql, parent)).toEqual([]);
   });
@@ -321,14 +339,19 @@ describe('changing and removing links (board 57)', () => {
     const t = await approvedTeacher();
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science'] }], baseUrl: BASE },
       T0,
     );
     await acceptAll(t.id);
-    expect(await removeTeacher(sql, stranger.parent, t.id)).toEqual({ ok: false, reason: 'not_found' });
+    expect(await removeTeacher(sql, await userActor(sql, stranger.parent), t.id)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
     expect(
-      await updateTeacherLinks(sql, stranger.parent, t.id, [{ childId: kiran, subjects: ['maths'] }]),
+      await updateTeacherLinks(sql, await userActor(sql, stranger.parent), t.id, [
+        { childId: kiran, subjects: ['maths'] },
+      ]),
     ).toMatchObject({ ok: false });
     expect(await teacherMaySee(sql, t.id, kiran, 'science')).toBe(true);
     expect(await listMyTeachers(sql, stranger.parent)).toEqual([]);
@@ -339,18 +362,18 @@ describe('changing and removing links (board 57)', () => {
     const address = email('cancel');
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Teacher C', email: address, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
       T0,
     );
     const [teacher] = await sql<{ id: string }[]>`SELECT id FROM accounts WHERE email = ${address}`;
-    expect(await removeTeacher(sql, parent, teacher!.id)).toEqual({ ok: true });
+    expect(await removeTeacher(sql, await userActor(sql, parent), teacher!.id)).toEqual({ ok: true });
     const [row] = await sql<{ status: string }[]>`SELECT status FROM accounts WHERE id = ${teacher!.id}`;
     expect(row!.status).toBe('deactivated');
     expect(
       await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         { name: 'Teacher C', email: address, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
         T0,
       ),
@@ -364,7 +387,7 @@ describe('the shared access check', () => {
     const t = await approvedTeacher();
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science'] }], baseUrl: BASE },
       T0,
     );
@@ -379,7 +402,7 @@ describe('the shared access check', () => {
     const t = await approvedTeacher();
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science'] }], baseUrl: BASE },
       T0,
     );
@@ -396,7 +419,7 @@ describe('the shared access check', () => {
     const address = email('pend');
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Teacher P', email: address, children: [{ childId: kiran, subjects: ['maths'] }], baseUrl: BASE },
       T0,
     );
@@ -429,19 +452,23 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     expect(
       await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science', 'maths'] }], baseUrl: BASE },
         T0,
       ),
     ).toEqual({ ok: false, reason: 'not_taught', teacherName: 'Teacher A. Rao', teaches: ['science'] });
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science'] }], baseUrl: BASE },
       T0,
     );
     await acceptAll(t.id);
-    expect(await updateTeacherLinks(sql, parent, t.id, [{ childId: kiran, subjects: ['science', 'maths'] }])).toEqual({
+    expect(
+      await updateTeacherLinks(sql, await userActor(sql, parent), t.id, [
+        { childId: kiran, subjects: ['science', 'maths'] },
+      ]),
+    ).toEqual({
       ok: false,
       reason: 'subjects',
     });
@@ -458,7 +485,7 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     const address = email('pref');
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       {
         name: 'Teacher P',
         email: address,
@@ -504,7 +531,7 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     const address = email('none');
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Teacher N', email: address, children: [{ childId: kiran, subjects: ['english'] }], baseUrl: BASE },
       T0,
     );
@@ -529,7 +556,7 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     const t = await approvedTeacher(['science', 'maths']);
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       {
         name: 'Rao',
         email: t.email,
@@ -576,7 +603,7 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     const t = await approvedTeacher(['science', 'maths']);
     await addTeacher(
       sql,
-      parent,
+      await userActor(sql, parent),
       { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science', 'maths'] }], baseUrl: BASE },
       T0,
     );
@@ -593,7 +620,7 @@ describe('OC-75: subjects must be on the teacher’s approved profile', () => {
     expect(
       await addTeacher(
         sql,
-        parent,
+        await userActor(sql, parent),
         { name: 'Rao', email: t.email, children: [{ childId: kiran, subjects: ['science'] }], baseUrl: BASE },
         T0,
       ),

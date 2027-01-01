@@ -5,8 +5,8 @@ import {
   createSession,
   loadSession,
   recentlyReauthenticated,
-  revokeAllSessions,
   revokeSession,
+  signOutEverywhere,
 } from '@/server/auth/sessions';
 import { checkThrottle, clearAccountLock, recordFailure, recordSuccess } from '@/server/auth/throttle';
 import { hashToken } from '@/server/auth/tokens';
@@ -70,7 +70,22 @@ describe('sessions', () => {
     await sql`UPDATE accounts SET credential_version = credential_version + 1 WHERE id = ${child.id}`;
     expect(await loadSession(sql, s1.token, at(1))).toBeNull();
     expect(await loadSession(sql, s2.token, at(1))).toBeNull();
-    expect(await revokeAllSessions(sql, child.id, at(1))).toBe(2);
+  });
+
+  it('"sign out everywhere" ends every session of the session\'s own account and is audited (Stage B, R-8)', async () => {
+    const parent = await account(await createAdult(sql, 'parent'));
+    const other = await account(await createAdult(sql, 'parent'));
+    const a = await createSession(sql, parent, T0);
+    const b = await createSession(sql, parent, T0);
+    const keep = await createSession(sql, other, T0);
+    expect(await signOutEverywhere(sql, a.token, at(1))).toBe(2);
+    expect(await loadSession(sql, a.token, at(2))).toBeNull();
+    expect(await loadSession(sql, b.token, at(2))).toBeNull();
+    expect(await loadSession(sql, keep.token, at(2))).not.toBeNull();
+    const rows = await sql<Array<{ actor_id: string; details: { reason: string; count: number } }>>`
+      SELECT actor_id, details FROM audit_events WHERE event_type = 'SESSIONS_REVOKED' AND subject_id = ${parent.id}`;
+    expect(rows).toEqual([{ actor_id: parent.id, details: { reason: 'sign_out_everywhere', count: 2 } }]);
+    await expect(signOutEverywhere(sql, a.token, at(3))).rejects.toMatchObject({ code: '42501' });
   });
 
   it('a deactivated account loses its sessions at once', async () => {

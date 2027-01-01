@@ -5,7 +5,6 @@ import { writeAudit } from './auth/audit';
 import { queueEmail } from './auth/outbox';
 import { sendQueuedEmailsAfterResponse } from './email/schedule';
 import { profileChangeDecision, teacherDecision } from './notifications/events';
-import { revokeAllSessions } from './auth/sessions';
 import { issueSetPassword } from './auth/setPasswordLink';
 import { closeLessonsWithoutLink } from './lessons';
 import { parentsToTellOfRejection, revalidateTeacherLinks } from './teacherLinks';
@@ -476,15 +475,9 @@ export async function setAccountActive(
       // D3A-13: a deactivated teacher's open requests close and upcoming lessons are cancelled.
       if (account.role === 'teacher') await closeLessonsWithoutLink(tx, { teacherId: accountId }, now);
       if (account.role === 'parent') {
-        // OC-72 (1): their children are signed out too, unless another parent of theirs is active.
-        const children = await tx<Array<{ id: string }>>`
-          SELECT g.student_id AS id FROM guardian_links g
-          WHERE g.parent_id = ${accountId} AND g.status = 'active'
-            AND NOT EXISTS (
-              SELECT 1 FROM guardian_links o JOIN accounts p ON p.id = o.parent_id
-              WHERE o.student_id = g.student_id AND o.parent_id <> ${accountId}
-                AND o.status = 'active' AND p.status = 'active')`;
-        for (const child of children) await revokeAllSessions(tx, child.id, now);
+        // OC-72 (1): their children are signed out too, unless another parent of theirs is active. Stage B (R-8):
+        // in the database, audited per child (CHILD_SESSIONS_REVOKED {reason: 'parent_deactivated', count}).
+        await tx`SELECT aa_security.admin_revoke_child_sessions(${actor.sessionToken}, ${accountId}, ${now})`;
       }
     }
     return { ok: true as const };
@@ -606,10 +599,7 @@ export async function decideTeacher(
     await tx`UPDATE teacher_profiles SET approval_status = ${approval}, decided_by = ${actorId}, decided_at = ${now},
                     decision_note = ${note}
              WHERE account_id = ${teacherId}`;
-    if (input.decision === 'approve') {
-      // OC-36, OC-75: waiting links start, limited to the subjects just approved; parents are told.
-      await revalidateTeacherLinks(tx, teacherId, { activate: true, baseUrl: input.baseUrl }, now);
-    } else if (input.decision === 'reject') {
+    if (input.decision === 'reject') {
       for (const parent of await parentsToTellOfRejection(tx, teacherId)) {
         await queueEmail(tx, {
           to: parent.email,
@@ -621,6 +611,10 @@ export async function decideTeacher(
     }
     if (input.decision === 'approve') {
       await tx`SELECT aa_security.admin_approve_teacher(${actor.sessionToken}, ${teacherId}, ${now})`;
+      // OC-36, OC-75: waiting links start, limited to the subjects just approved; parents are told. Stage B: after
+      // the account is active, because aa_security.link_system_step sends a request only to an active, approved
+      // teacher (same transaction as before, so nothing is visible in between).
+      await revalidateTeacherLinks(tx, teacherId, { activate: true, baseUrl: input.baseUrl }, now);
       if (t.has_password) {
         await queueEmail(tx, {
           to: t.email,

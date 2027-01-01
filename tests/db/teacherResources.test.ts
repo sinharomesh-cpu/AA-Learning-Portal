@@ -14,7 +14,7 @@ import {
   shareWithMore,
   unshareResource,
 } from '@/server/teacherResources';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, userActor } from './helpers';
 
 /** CR-07 H-2b: teacher-shared resources (T-R1 to T-R5, file access, FR-027.2). */
 const sql = testDb();
@@ -62,7 +62,7 @@ async function upload(owner: string) {
 async function share(teacherId: string, students: string[], subject = 'science', extra: Record<string, unknown> = {}) {
   return shareNewResource(
     sql,
-    teacherId,
+    await userActor(sql, teacherId),
     {
       uploadId: await upload(teacherId),
       title: 'Leaf diagram worksheet',
@@ -131,7 +131,7 @@ describe('sharing (T-R1, T-R2)', () => {
     expect(
       await shareNewResource(
         sql,
-        waiting,
+        await userActor(sql, waiting),
         { uploadId: randomUUID(), title: 'x', subject: 'science', studentIds: [pending.child] },
         T0,
       ),
@@ -173,7 +173,7 @@ describe('sharing (T-R1, T-R2)', () => {
     const r = await share(t, [kiran.child]);
     if (!r.ok) throw new Error(r.reason);
     expect(await listResourcesForStudent(sql, meera.child)).toHaveLength(0);
-    expect(await shareWithMore(sql, t, r.resourceId, [meera.child], T0)).toEqual({ ok: true });
+    expect(await shareWithMore(sql, await userActor(sql, t), r.resourceId, [meera.child], T0)).toEqual({ ok: true });
     expect(await listResourcesForStudent(sql, meera.child)).toHaveLength(1);
   });
 });
@@ -204,7 +204,10 @@ describe('nobody else (T-R3)', () => {
       ok: false,
       reason: 'not_found',
     });
-    expect(await unshareResource(sql, other, resourceId, kiran.child, T0)).toEqual({ ok: false, reason: 'not_found' });
+    expect(await unshareResource(sql, await userActor(sql, other), resourceId, kiran.child, T0)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
     expect(await setArchived(sql, other, resourceId, true, T0)).toEqual({ ok: false, reason: 'not_found' });
   });
 });
@@ -212,7 +215,7 @@ describe('nobody else (T-R3)', () => {
 describe('changing and removing (T-R4, T-R5)', () => {
   it('stop sharing with one student: gone at once for them and their parent only', async () => {
     const { t, kiran, meera, resourceId, fileId } = await sharedSetup();
-    expect(await unshareResource(sql, t, resourceId, kiran.child, T0)).toEqual({ ok: true });
+    expect(await unshareResource(sql, await userActor(sql, t), resourceId, kiran.child, T0)).toEqual({ ok: true });
     expect(await listResourcesForStudent(sql, kiran.child)).toEqual([]);
     expect(await mayReadFile(sql, kiran.child, fileId)).toBeNull();
     expect(await mayReadFile(sql, kiran.parent, fileId)).toBeNull();
@@ -267,8 +270,11 @@ describe('after a parent removes the teacher (FR-027.2, OC-87 Q-5)', () => {
     expect(item).toMatchObject({ fromCurrentTeacher: false });
     expect(await mayReadFile(sql, kiran.child, fileId)).not.toBeNull();
     expect(await share(t, [kiran.child])).toEqual({ ok: false, reason: 'not_linked' });
-    expect(await unshareResource(sql, t, resourceId, kiran.child, T0)).toEqual({ ok: true });
-    expect(await shareWithMore(sql, t, resourceId, [kiran.child], T0)).toEqual({ ok: false, reason: 'not_linked' });
+    expect(await unshareResource(sql, await userActor(sql, t), resourceId, kiran.child, T0)).toEqual({ ok: true });
+    expect(await shareWithMore(sql, await userActor(sql, t), resourceId, [kiran.child], T0)).toEqual({
+      ok: false,
+      reason: 'not_linked',
+    });
     expect((await shareOptions(sql, t)).map((s) => s.studentId)).not.toContain(kiran.child);
   });
 });

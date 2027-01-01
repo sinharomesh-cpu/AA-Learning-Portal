@@ -334,6 +334,14 @@ describe('M2 draft: rollback', () => {
       'utf8',
     );
     await sql.begin((tx) => tx.unsafe(revert44));
+    // 0046 (DB-ROLE-3 Stage B) adds the meeting-permission functions; reverted first and applied again afterwards.
+    const [rec46] = await sql<Array<{ checksum: string }>>`
+      SELECT checksum FROM schema_migrations WHERE name = '0046_dbrole3_stage_b_actor_functions.sql'`;
+    const revert46 = await readFile(
+      new URL('../../db/drafts/0046_dbrole3_stageB_rollback.PROPOSED.sql', import.meta.url),
+      'utf8',
+    );
+    await sql.begin((tx) => tx.unsafe(revert46));
     // M3 (0031) depends on M2's tables, so it is reverted first (and applied again afterwards).
     const revertM3 = await readFile(new URL('../../db/rollback/0031_revert_kept_lessons.sql', import.meta.url), 'utf8');
     await sql.begin((tx) => tx.unsafe(revertM3));
@@ -369,6 +377,12 @@ describe('M2 draft: rollback', () => {
     await sql.begin((tx) => tx.unsafe(forward44));
     // The 0044 rollback removes its schema_migrations row; put the same record back after re-applying it.
     await sql`INSERT INTO schema_migrations (name, checksum) VALUES ('0044_dbrole3_stage_a_identity.sql', ${rec44!.checksum})`;
+    const forward46 = await readFile(
+      new URL('../../db/migrations/0046_dbrole3_stage_b_actor_functions.sql', import.meta.url),
+      'utf8',
+    );
+    await sql.begin((tx) => tx.unsafe(forward46));
+    await sql`INSERT INTO schema_migrations (name, checksum) VALUES ('0046_dbrole3_stage_b_actor_functions.sql', ${rec46!.checksum})`;
     expect(
       await sql`SELECT 1 FROM information_schema.tables WHERE table_name IN ('lesson_meeting_links', 'meeting_link_permissions')`,
     ).toHaveLength(2);
@@ -407,6 +421,7 @@ describe('M2 draft: two builds migrating at the same moment', () => {
         '0043_r3_admin_enrolment_window.sql',
         '0044_dbrole3_stage_a_identity.sql',
         '0045_f2_search_path.sql',
+        '0046_dbrole3_stage_b_actor_functions.sql',
       ]);
       const rows = await a`SELECT name FROM schema_migrations WHERE name = '0030_meeting_links.sql'`;
       expect(rows).toHaveLength(1);

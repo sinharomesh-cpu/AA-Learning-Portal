@@ -21,7 +21,7 @@ import {
   withdrawLinkRequest,
 } from '@/server/teacherLinks';
 import { saveTeacherProfile } from '@/server/teacherProfile';
-import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
+import { activeLink, createAdult, createChild, privilegedActor, testDb, uniq, userActor } from './helpers';
 
 /**
  * CR-12 Point 1 (FR-038; OC-97, OC-101): the teacher accepts or declines each child.
@@ -71,7 +71,7 @@ type Fam = Awaited<ReturnType<typeof family>>;
 async function ask(f: Fam, teacherEmail: string, children: Array<[string, string[]]>, now = T0, message?: string) {
   return addTeacher(
     sql,
-    f.parent,
+    await userActor(sql, f.parent),
     {
       name: 'Sample',
       email: teacherEmail,
@@ -229,7 +229,7 @@ describe('T-REQ-3 (AC-3): accepting one child', () => {
       [f.kiran, ['english']],
       [f.meera, ['science']],
     ]);
-    const r = await acceptLinkRequest(sql, t.id, await requestIdFor(t.id, f.kiran), BASE, at(1));
+    const r = await acceptLinkRequest(sql, await userActor(sql, t.id), await requestIdFor(t.id, f.kiran), BASE, at(1));
     expect(r).toEqual({
       ok: true,
       studentId: f.kiran,
@@ -254,7 +254,9 @@ describe('T-REQ-3 (AC-3): accepting one child', () => {
     const t = await approvedTeacher(['science', 'english']);
     await ask(f, t.email, [[f.kiran, ['science', 'english']]]);
     await sql`UPDATE teacher_profiles SET subjects = ${['english']} WHERE account_id = ${t.id}`;
-    expect(await acceptLinkRequest(sql, t.id, await requestIdFor(t.id, f.kiran), BASE, T0)).toEqual({
+    expect(
+      await acceptLinkRequest(sql, await userActor(sql, t.id), await requestIdFor(t.id, f.kiran), BASE, T0),
+    ).toEqual({
       ok: false,
       reason: 'not_taught',
     });
@@ -266,7 +268,9 @@ describe('T-REQ-3 (AC-3): accepting one child', () => {
     const t = await approvedTeacher();
     await ask(f, t.email, [[f.kiran, ['english']]]);
     await sql`UPDATE accounts SET status = 'deactivated', status_reason = 'Test' WHERE id = ${f.parent}`;
-    expect(await acceptLinkRequest(sql, t.id, await requestIdFor(t.id, f.kiran), BASE, T0)).toEqual({
+    expect(
+      await acceptLinkRequest(sql, await userActor(sql, t.id), await requestIdFor(t.id, f.kiran), BASE, T0),
+    ).toEqual({
       ok: false,
       reason: 'not_found',
     });
@@ -284,16 +288,32 @@ describe('T-REQ-4 (AC-4): declining', () => {
     const t = await approvedTeacher();
     await ask(f, t.email, [[f.kiran, ['english']]]);
     const id = await requestIdFor(t.id, f.kiran);
-    expect(await declineLinkRequest(sql, t.id, id, { reason: '' }, BASE, T0)).toEqual({
-      ok: false,
-      reason: 'invalid',
-    });
-    expect(await declineLinkRequest(sql, t.id, id, { reason: 'other', note: 'x'.repeat(301) }, BASE, T0)).toEqual({
+    expect(await declineLinkRequest(sql, await userActor(sql, t.id), id, { reason: '' }, BASE, T0)).toEqual({
       ok: false,
       reason: 'invalid',
     });
     expect(
-      await declineLinkRequest(sql, t.id, id, { reason: 'no_time', note: 'Full until December, sorry!' }, BASE, at(2)),
+      await declineLinkRequest(
+        sql,
+        await userActor(sql, t.id),
+        id,
+        { reason: 'other', note: 'x'.repeat(301) },
+        BASE,
+        T0,
+      ),
+    ).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    expect(
+      await declineLinkRequest(
+        sql,
+        await userActor(sql, t.id),
+        id,
+        { reason: 'no_time', note: 'Full until December, sorry!' },
+        BASE,
+        at(2),
+      ),
     ).toEqual({ ok: true });
     expect(await teacherMaySee(sql, t.id, f.kiran)).toBe(false);
     expect(await childState(f.parent, t.id, f.kiran, at(2))).toMatchObject({
@@ -302,7 +322,10 @@ describe('T-REQ-4 (AC-4): declining', () => {
       declineNote: 'Full until December, sorry!',
       askAgainFrom: at(9),
     });
-    expect(await acceptLinkRequest(sql, t.id, id, BASE, at(2))).toEqual({ ok: false, reason: 'answered' });
+    expect(await acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, at(2))).toEqual({
+      ok: false,
+      reason: 'answered',
+    });
     // An ended request never comes back to life, even directly in the database.
     await expect(
       sql`UPDATE teacher_student_links SET status = 'active', removed_at = NULL, answered_at = now() WHERE id = ${id}`,
@@ -325,7 +348,10 @@ describe('T-REQ-5 (AC-5): expiry after 14 days', () => {
     await expect(
       sql`UPDATE teacher_student_links SET status = 'active', answered_at = ${at(14)} WHERE id = ${id}`,
     ).rejects.toThrow(/has expired/);
-    expect(await acceptLinkRequest(sql, t.id, id, BASE, at(14))).toEqual({ ok: false, reason: 'expired' });
+    expect(await acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, at(14))).toEqual({
+      ok: false,
+      reason: 'expired',
+    });
     expect(await teacherMaySee(sql, t.id, f.kiran)).toBe(false);
     expect(await listLinkRequests(sql, t.id, at(14))).toEqual([]);
     expect(await childState(f.parent, t.id, f.kiran, at(14))).toMatchObject({ status: 'expired', endedAt: at(14) });
@@ -334,7 +360,10 @@ describe('T-REQ-5 (AC-5): expiry after 14 days', () => {
     >`SELECT template FROM email_outbox WHERE to_address = ${f.parentEmail}`;
     expect(mails.map((m) => m.template)).toContain('parent_link_request_expired');
     // Expired can be sent again at once.
-    expect(await resendLinkRequest(sql, f.parent, id, BASE, at(14))).toMatchObject({ ok: true, outcome: 'sent' });
+    expect(await resendLinkRequest(sql, await userActor(sql, f.parent), id, BASE, at(14))).toMatchObject({
+      ok: true,
+      outcome: 'sent',
+    });
   });
 });
 
@@ -345,13 +374,20 @@ describe('T-REQ-6 (AC-6): the 7-day wait after a decline', () => {
     const other = await approvedTeacher();
     await ask(f, t.email, [[f.kiran, ['english']]]);
     const id = await requestIdFor(t.id, f.kiran);
-    await declineLinkRequest(sql, t.id, id, { reason: 'personal' }, BASE, at(1));
+    await declineLinkRequest(sql, await userActor(sql, t.id), id, { reason: 'personal' }, BASE, at(1));
     const wait = { ok: false, reason: 'wait', until: at(8) };
     expect(await ask(f, t.email, [[f.kiran, ['english']]], at(2))).toMatchObject({ ...wait, child: f.kName });
     expect(
-      await addTeacherFromDirectory(sql, f.parent, t.id, [{ childId: f.kiran, subjects: ['maths'] }], {}, at(7)),
+      await addTeacherFromDirectory(
+        sql,
+        await userActor(sql, f.parent),
+        t.id,
+        [{ childId: f.kiran, subjects: ['maths'] }],
+        {},
+        at(7),
+      ),
     ).toMatchObject({ ...wait, child: f.kName });
-    expect(await resendLinkRequest(sql, f.parent, id, BASE, at(5))).toEqual({
+    expect(await resendLinkRequest(sql, await userActor(sql, f.parent), id, BASE, at(5))).toEqual({
       ok: false,
       reason: 'wait',
       until: at(8),
@@ -361,7 +397,7 @@ describe('T-REQ-6 (AC-6): the 7-day wait after a decline', () => {
     expect(
       await updateTeacherLinks(
         sql,
-        f.parent,
+        await userActor(sql, f.parent),
         t.id,
         [
           { childId: f.meera, subjects: ['science'] },
@@ -373,7 +409,7 @@ describe('T-REQ-6 (AC-6): the 7-day wait after a decline', () => {
     // Another teacher at once; the same teacher for another child was allowed above.
     expect(await ask(f, other.email, [[f.kiran, ['english']]], at(2))).toMatchObject({ ok: true });
     // After 7 days, allowed again.
-    expect(await resendLinkRequest(sql, f.parent, id, BASE, at(8))).toMatchObject({ ok: true });
+    expect(await resendLinkRequest(sql, await userActor(sql, f.parent), id, BASE, at(8))).toMatchObject({ ok: true });
     const audit = await sql<{ n: number }[]>`
       SELECT count(*)::int AS n FROM audit_events WHERE event_type = 'LINK_REQUEST_REFUSED' AND actor_id = ${f.parent}`;
     expect(audit[0]!.n).toBeGreaterThanOrEqual(4);
@@ -383,7 +419,9 @@ describe('T-REQ-6 (AC-6): the 7-day wait after a decline', () => {
     const f = await family();
     const t = await approvedTeacher();
     await ask(f, t.email, [[f.kiran, ['english']]]);
-    expect(await withdrawLinkRequest(sql, f.parent, await requestIdFor(t.id, f.kiran), T0)).toEqual({ ok: true });
+    expect(
+      await withdrawLinkRequest(sql, await userActor(sql, f.parent), await requestIdFor(t.id, f.kiran), T0),
+    ).toEqual({ ok: true });
     expect(await ask(f, t.email, [[f.kiran, ['english']]], T0)).toMatchObject({ ok: true });
   });
 });
@@ -394,10 +432,16 @@ describe('T-REQ-7 (AC-7): withdrawing', () => {
     const t = await approvedTeacher();
     await ask(f, t.email, [[f.kiran, ['english']]]);
     const id = await requestIdFor(t.id, f.kiran);
-    expect(await withdrawLinkRequest(sql, f.parent, id, at(1))).toEqual({ ok: true });
-    expect(await withdrawLinkRequest(sql, f.parent, id, at(1))).toEqual({ ok: false, reason: 'answered' });
-    expect(await acceptLinkRequest(sql, t.id, id, BASE, at(1))).toEqual({ ok: false, reason: 'withdrawn' });
-    expect(await declineLinkRequest(sql, t.id, id, { reason: 'other' }, BASE, at(1))).toEqual({
+    expect(await withdrawLinkRequest(sql, await userActor(sql, f.parent), id, at(1))).toEqual({ ok: true });
+    expect(await withdrawLinkRequest(sql, await userActor(sql, f.parent), id, at(1))).toEqual({
+      ok: false,
+      reason: 'answered',
+    });
+    expect(await acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, at(1))).toEqual({
+      ok: false,
+      reason: 'withdrawn',
+    });
+    expect(await declineLinkRequest(sql, await userActor(sql, t.id), id, { reason: 'other' }, BASE, at(1))).toEqual({
       ok: false,
       reason: 'withdrawn',
     });
@@ -412,8 +456,11 @@ describe('T-REQ-7 (AC-7): withdrawing', () => {
     const t = await approvedTeacher();
     await ask(f, t.email, [[f.kiran, ['english']]]);
     const id = await requestIdFor(t.id, f.kiran);
-    await acceptLinkRequest(sql, t.id, id, BASE, T0);
-    expect(await withdrawLinkRequest(sql, f.parent, id, T0)).toEqual({ ok: false, reason: 'answered' });
+    await acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, T0);
+    expect(await withdrawLinkRequest(sql, await userActor(sql, f.parent), id, T0)).toEqual({
+      ok: false,
+      reason: 'answered',
+    });
     expect(await teacherMaySee(sql, t.id, f.kiran)).toBe(true);
   });
 });
@@ -466,7 +513,13 @@ describe('T-REQ-8 (AC-8): existing active links are kept', () => {
     await activeLink(sql, { teacher: t.id, child: f.kiran, parent: f.parent, subjects: ['english'] });
     await listMyTeachers(sql, f.parent, at(400));
     expect(
-      await updateTeacherLinks(sql, f.parent, t.id, [{ childId: f.kiran, subjects: ['english', 'maths'] }], at(400)),
+      await updateTeacherLinks(
+        sql,
+        await userActor(sql, f.parent),
+        t.id,
+        [{ childId: f.kiran, subjects: ['english', 'maths'] }],
+        at(400),
+      ),
     ).toEqual({ ok: true, removed: false, requested: 0 });
     expect(await teacherMaySee(sql, t.id, f.kiran, 'maths')).toBe(true);
     expect((await childState(f.parent, t.id, f.kiran, at(400)))?.status).toBe('active');
@@ -490,8 +543,8 @@ describe('T-REQ-9 (AC-9): answers at the same moment give one result', () => {
       await ask(f, t.email, [[f.kiran, ['english']]]);
       const id = await requestIdFor(t.id, f.kiran);
       const [a, w] = await Promise.all([
-        acceptLinkRequest(sql, t.id, id, BASE, T0),
-        withdrawLinkRequest(sql, f.parent, id, T0),
+        acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, T0),
+        withdrawLinkRequest(sql, await userActor(sql, f.parent), id, T0),
       ]);
       expect([a.ok, w.ok].filter(Boolean)).toHaveLength(1);
       const [row] = await sql<{ status: string; ended_as: string | null }[]>`
@@ -510,15 +563,15 @@ describe('T-REQ-9 (AC-9): answers at the same moment give one result', () => {
     ]);
     const k = await requestIdFor(t.id, f.kiran);
     const twice = await Promise.all([
-      acceptLinkRequest(sql, t.id, k, BASE, T0),
-      acceptLinkRequest(sql, t.id, k, BASE, T0),
+      acceptLinkRequest(sql, await userActor(sql, t.id), k, BASE, T0),
+      acceptLinkRequest(sql, await userActor(sql, t.id), k, BASE, T0),
     ]);
     expect(twice.filter((r) => r.ok)).toHaveLength(1);
     expect(twice.find((r) => !r.ok)).toEqual({ ok: false, reason: 'answered' });
     const m = await requestIdFor(t.id, f.meera);
     const mixed = await Promise.all([
-      acceptLinkRequest(sql, t.id, m, BASE, T0),
-      declineLinkRequest(sql, t.id, m, { reason: 'no_time' }, BASE, T0),
+      acceptLinkRequest(sql, await userActor(sql, t.id), m, BASE, T0),
+      declineLinkRequest(sql, await userActor(sql, t.id), m, { reason: 'no_time' }, BASE, T0),
     ]);
     expect(mixed.filter((r) => r.ok)).toHaveLength(1);
   });
@@ -546,19 +599,28 @@ describe('T-REQ-10 (AC-10): who can see and answer requests', () => {
     const admin = await createAdult(sql, 'superadmin');
     for (const who of [otherTeacher.id, otherParent, f.parent, f.kiran, admin, 'not-a-uuid']) {
       expect(await listLinkRequests(sql, who, T0)).toEqual([]);
-      expect(await acceptLinkRequest(sql, who, id, BASE, T0)).toEqual({ ok: false, reason: 'not_found' });
-      expect(await declineLinkRequest(sql, who, id, { reason: 'other' }, BASE, T0)).toEqual({
+      expect(await acceptLinkRequest(sql, await userActor(sql, who), id, BASE, T0)).toEqual({
+        ok: false,
+        reason: 'not_found',
+      });
+      expect(await declineLinkRequest(sql, await userActor(sql, who), id, { reason: 'other' }, BASE, T0)).toEqual({
         ok: false,
         reason: 'not_found',
       });
     }
     // Another parent cannot withdraw it, see it, or send it again.
-    expect(await withdrawLinkRequest(sql, otherParent, id, T0)).toEqual({ ok: false, reason: 'not_found' });
+    expect(await withdrawLinkRequest(sql, await userActor(sql, otherParent), id, T0)).toEqual({
+      ok: false,
+      reason: 'not_found',
+    });
     expect(await listMyTeachers(sql, otherParent, T0)).toEqual([]);
     // A deactivated teacher can neither see nor answer.
     await sql`UPDATE accounts SET status = 'deactivated', status_reason = 'Test' WHERE id = ${t.id}`;
     expect(await listLinkRequests(sql, t.id, T0)).toEqual([]);
-    expect(await acceptLinkRequest(sql, t.id, id, BASE, T0)).toEqual({ ok: false, reason: 'not_allowed' });
+    expect(await acceptLinkRequest(sql, await userActor(sql, t.id), id, BASE, T0)).toEqual({
+      ok: false,
+      reason: 'not_allowed',
+    });
     await expect(
       sql`UPDATE teacher_student_links SET status = 'active', answered_at = ${T0} WHERE id = ${id}`,
     ).rejects.toThrow(/active teacher account|approved teacher/);
@@ -582,9 +644,16 @@ describe('T-REQ-11 (AC-11): audit trail', () => {
       T0,
       message,
     );
-    await acceptLinkRequest(sql, t.id, await requestIdFor(t.id, f.kiran), BASE, T0);
-    await declineLinkRequest(sql, t.id, await requestIdFor(t.id, f.meera), { reason: 'not_a_fit', note }, BASE, T0);
-    await acceptLinkRequest(sql, t.id, await requestIdFor(t.id, f.meera), BASE, T0);
+    await acceptLinkRequest(sql, await userActor(sql, t.id), await requestIdFor(t.id, f.kiran), BASE, T0);
+    await declineLinkRequest(
+      sql,
+      await userActor(sql, t.id),
+      await requestIdFor(t.id, f.meera),
+      { reason: 'not_a_fit', note },
+      BASE,
+      T0,
+    );
+    await acceptLinkRequest(sql, await userActor(sql, t.id), await requestIdFor(t.id, f.meera), BASE, T0);
     const rows = await sql<{ event_type: string; details: Record<string, unknown> }[]>`
       SELECT event_type, details FROM audit_events
       WHERE subject_id = ANY(${[t.id, f.kiran, f.meera]}) OR actor_id = ${t.id}`;

@@ -3,7 +3,7 @@ import { afterAll, describe, expect, inject, it } from 'vitest';
 import { setAccountActive } from '@/server/admin';
 import { answerLesson, cancelLesson, requestLesson, withdrawLesson } from '@/server/lessons';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild, testDb, uniq, privilegedActor } from './helpers';
+import { activeLink, createAdult, createChild, privilegedActor, testDb, uniq, userActor } from './helpers';
 
 /**
  * TL-2 migration 0033 (owner approval in principle of TL2-1 to TL2-8, 25 Oct 2026, 23:30 IST, with
@@ -504,7 +504,7 @@ describe('TL-2 (0033): automatic closure follows the lesson lifecycle (TL2-7, sa
     const rLater = await raise(sql, later, f.t);
     const rPending = await raise(sql, pending, f.t);
     const rSoon = await raise(sql, soon, f.t);
-    await removeTeacher(sql, f.parent, f.t);
+    await removeTeacher(sql, await userActor(sql, f.parent), f.t);
     expect((await sql`SELECT status FROM lessons WHERE id = ${soon}`)[0]!.status).toBe('confirmed');
     expect((await req(rLater)).close_reason).toBe('lesson_closed');
     expect((await req(rPending)).close_reason).toBe('lesson_closed');
@@ -558,7 +558,7 @@ describe('TL-2 (0033): automatic closure follows the lesson lifecycle (TL2-7, sa
     const f = await family(undefined, ['maths', 'science']);
     const l = await lesson(f);
     const r = await raise(sql, l, f.t);
-    await updateTeacherLinks(sql, f.parent, f.t, [{ childId: f.child, subjects: ['science'] }]);
+    await updateTeacherLinks(sql, await userActor(sql, f.parent), f.t, [{ childId: f.child, subjects: ['science'] }]);
     expect(await req(r)).toMatchObject({ status: 'no_longer_needed', close_reason: 'lesson_closed' });
   });
 });

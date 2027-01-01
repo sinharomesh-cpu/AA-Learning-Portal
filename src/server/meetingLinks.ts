@@ -1,6 +1,7 @@
 import 'server-only';
 import { formatLessonTime } from '@/lib/lessonDisplay';
 import { SUBJECTS, type SubjectId } from '@/fixtures/subjects';
+import type { UserActor } from './auth/actor';
 import { writeAudit } from './auth/audit';
 import type { Db, Sql } from './db/client';
 import { notify } from './notifications/notify';
@@ -134,35 +135,32 @@ async function tellOtherParents(
 /** "Allow": either parent of the child, for a teacher linked to the child now. Repeating it is fine. */
 export async function allowMeetingLinks(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   childId: string,
   now: Date = new Date(),
 ): Promise<PermissionResult> {
+  const parentId = actor.accountId;
   if (![parentId, teacherId, childId].every((x) => UUID.test(x))) return { ok: false, reason: 'not_found' };
   return sql.begin(async (tx): Promise<PermissionResult> => {
     const facts = await linkFor(tx, parentId, teacherId, childId);
     if (!facts) return { ok: false, reason: 'not_found' };
     let id: string | undefined;
     try {
+      // Stage B (B-3): granted_by is the session's parent; the function writes MEETING_LINKS_ALLOWED (R-9).
       const rows = await tx.savepoint(
         (sp) => sp<Array<{ id: string }>>`
-        INSERT INTO meeting_link_permissions (teacher_id, student_id, granted_by)
-        VALUES (${teacherId}, ${childId}, ${parentId}) RETURNING id`,
+        SELECT aa_security.meeting_permission_grant(${actor.sessionToken}, ${teacherId}, ${childId}, ${now}) AS id`,
       );
       id = rows[0]?.id;
     } catch (error) {
       const code = (error as { code?: string }).code;
       if (code === '23505') return { ok: true }; // already allowed (perhaps by the other parent)
-      if (code === '23514') return { ok: false, reason: 'not_found' };
+      // 23514: the teacher is not linked to the child; 42501: no longer a guardian (checked again in the database).
+      if (code === '23514' || code === '42501') return { ok: false, reason: 'not_found' };
       throw error;
     }
     if (!id) return { ok: false, reason: 'not_found' };
-    await writeAudit(
-      tx,
-      { type: 'MEETING_LINKS_ALLOWED', outcome: 'success', actorId: parentId, details: { permission: id } },
-      now,
-    );
     await tellOtherParents(tx, parentId, childId, teacherId, facts, 'meeting_links_allowed', id, now);
     return { ok: true };
   });
@@ -171,26 +169,25 @@ export async function allowMeetingLinks(
 /** "Stop allowing": either parent of the child; takes effect at once. Nothing to stop is fine. */
 export async function stopMeetingLinks(
   sql: Sql,
-  parentId: string,
+  actor: UserActor,
   teacherId: string,
   childId: string,
   now: Date = new Date(),
 ): Promise<PermissionResult> {
+  const parentId = actor.accountId;
   if (![parentId, teacherId, childId].every((x) => UUID.test(x))) return { ok: false, reason: 'not_found' };
   return sql.begin(async (tx): Promise<PermissionResult> => {
     const facts = await linkFor(tx, parentId, teacherId, childId);
     if (!facts) return { ok: false, reason: 'not_found' };
-    const rows = await tx<Array<{ id: string }>>`
-      UPDATE meeting_link_permissions SET withdrawn_how = 'parent', withdrawn_by = ${parentId}
-      WHERE teacher_id = ${teacherId} AND student_id = ${childId} AND withdrawn_at IS NULL
-      RETURNING id`;
-    const id = rows[0]?.id;
-    if (!id) return { ok: true };
-    await writeAudit(
-      tx,
-      { type: 'MEETING_LINKS_STOPPED', outcome: 'success', actorId: parentId, details: { permission: id } },
-      now,
-    );
+    const [live] = await tx<Array<{ id: string }>>`
+      SELECT id FROM meeting_link_permissions
+      WHERE teacher_id = ${teacherId} AND student_id = ${childId} AND withdrawn_at IS NULL FOR UPDATE`;
+    if (!live) return { ok: true };
+    // Stage B (B-3): withdrawn_by is the session's parent; the function writes MEETING_LINKS_STOPPED (R-9).
+    const [r] = await tx<Array<{ done: boolean }>>`
+      SELECT aa_security.meeting_permission_withdraw(${actor.sessionToken}, ${live.id}, ${now}) AS done`;
+    if (!r?.done) return { ok: true };
+    const id = live.id;
     await tellOtherParents(tx, parentId, childId, teacherId, facts, 'meeting_links_stopped', id, now);
     return { ok: true };
   });

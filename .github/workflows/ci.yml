@@ -167,6 +167,12 @@ jobs:
             file: db/drafts/dbrole2_3a_grants.PROPOSED.sql
             setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql
             f2: 'off'
+          # DB-ROLE-3 Stage B (PO-39 slice 2; R-9 Option A, PO decision 1 Jan 2027): the whole suite with the runtime's
+          # direct relationship writes removed; every link, meeting-permission and share change goes through 0046.
+          - name: DB-ROLE-2 + Stage B
+            file: db/drafts/dbrole2_3b_grants.PROPOSED.sql
+            setup: db/drafts/dbrole2c_lock_only.PROPOSED.sql,db/drafts/dbrole3b_lock_only.PROPOSED.sql
+            f2: 'off'
           # F-2 rev 2 validation branch: F-2 is migration 0045 here, so every migrated test database has it and
           # the separate F-2 entry (rev 1 draft through the harness) is no longer needed.
     runs-on: ubuntu-latest

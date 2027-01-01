@@ -9,7 +9,7 @@ import {
   teacherMaySee,
 } from '@/server/teacherLinks';
 import { getTeacherProfile, setHiddenFromSearch } from '@/server/teacherProfile';
-import { activeLink, createAdult, createChild, testDb, uniq } from './helpers';
+import { activeLink, createAdult, createChild, testDb, uniq, userActor } from './helpers';
 
 /** PR3: teacher directory (board 65; OC-48, OC-54, OC-62; C-1 option (a)). */
 const sql = testDb();
@@ -193,12 +193,16 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
   it('sends a request for allowed subjects, emails the teacher, never needs the email from the parent', async () => {
     const { parent, kiran } = await family();
     const x = await teacher(`Teacher ${tag()} Add`);
-    const r = await addTeacherFromDirectory(sql, parent, x.id, [{ childId: kiran, subjects: ['maths'] }]);
+    const r = await addTeacherFromDirectory(sql, await userActor(sql, parent), x.id, [
+      { childId: kiran, subjects: ['maths'] },
+    ]);
     expect(r).toEqual({ ok: true, teacherName: expect.stringContaining('Add'), expiresAt: expect.any(Date) });
     // CR-12: nothing is visible until the teacher accepts.
     expect(await teacherMaySee(sql, x.id, kiran)).toBe(false);
     const [request] = await listLinkRequests(sql, x.id);
-    expect(await acceptLinkRequest(sql, x.id, request!.id, 'http://aa.test')).toMatchObject({ ok: true });
+    expect(await acceptLinkRequest(sql, await userActor(sql, x.id), request!.id, 'http://aa.test')).toMatchObject({
+      ok: true,
+    });
     expect(await teacherMaySee(sql, x.id, kiran, 'maths')).toBe(true);
     expect(await teacherMaySee(sql, x.id, kiran, 'english')).toBe(false);
     expect((await listLinkedStudents(sql, x.id)).map((s) => s.id)).toEqual([kiran]);
@@ -214,14 +218,22 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
     const { parent, kiran } = await family();
     const x = await teacher(`Teacher ${tag()} Sci`, { subjects: ['science', 'maths'] });
     await sql`UPDATE student_profiles SET subjects = ${['maths', 'english']} WHERE account_id = ${kiran}`;
-    expect(await addTeacherFromDirectory(sql, parent, x.id, [{ childId: kiran, subjects: ['english'] }])).toMatchObject(
-      { ok: false, reason: 'not_taught' },
-    );
-    expect(await addTeacherFromDirectory(sql, parent, x.id, [{ childId: kiran, subjects: ['science'] }])).toEqual({
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, parent), x.id, [
+        { childId: kiran, subjects: ['english'] },
+      ]),
+    ).toMatchObject({ ok: false, reason: 'not_taught' });
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, parent), x.id, [
+        { childId: kiran, subjects: ['science'] },
+      ]),
+    ).toEqual({
       ok: false,
       reason: 'subjects',
     });
-    expect(await addTeacherFromDirectory(sql, parent, x.id, [{ childId: kiran, subjects: [] }])).toEqual({
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, parent), x.id, [{ childId: kiran, subjects: [] }]),
+    ).toEqual({
       ok: false,
       reason: 'choose',
     });
@@ -232,7 +244,11 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
     const a = await family();
     const b = await family();
     const x = await teacher(`Teacher ${tag()} Other`);
-    expect(await addTeacherFromDirectory(sql, a.parent, x.id, [{ childId: b.kiran, subjects: ['maths'] }])).toEqual({
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, a.parent), x.id, [
+        { childId: b.kiran, subjects: ['maths'] },
+      ]),
+    ).toEqual({
       ok: false,
       reason: 'not_allowed',
     });
@@ -251,7 +267,11 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
       await teacher(`Teacher ${t} U`, { status: 'suspended' }),
     ];
     for (const x of blocked) {
-      expect(await addTeacherFromDirectory(sql, parent, x.id, [{ childId: kiran, subjects: ['maths'] }])).toEqual({
+      expect(
+        await addTeacherFromDirectory(sql, await userActor(sql, parent), x.id, [
+          { childId: kiran, subjects: ['maths'] },
+        ]),
+      ).toEqual({
         ok: false,
         reason: 'not_listed',
       });
@@ -260,11 +280,17 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
       expect(rows.length).toBe(0);
     }
     const another = await createAdult(sql, 'parent');
-    expect(await addTeacherFromDirectory(sql, parent, another, [{ childId: kiran, subjects: ['maths'] }])).toEqual({
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, parent), another, [
+        { childId: kiran, subjects: ['maths'] },
+      ]),
+    ).toEqual({
       ok: false,
       reason: 'not_listed',
     });
-    expect(await addTeacherFromDirectory(sql, parent, 'x', [{ childId: kiran, subjects: ['maths'] }])).toEqual({
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, parent), 'x', [{ childId: kiran, subjects: ['maths'] }]),
+    ).toEqual({
       ok: false,
       reason: 'not_listed',
     });
@@ -274,9 +300,11 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
     const { kiran } = await family();
     const x = await teacher(`Teacher ${tag()} P`);
     const teacherAccount = await createAdult(sql, 'teacher');
-    expect(await addTeacherFromDirectory(sql, teacherAccount, x.id, [{ childId: kiran, subjects: ['maths'] }])).toEqual(
-      { ok: false, reason: 'not_allowed' },
-    );
+    expect(
+      await addTeacherFromDirectory(sql, await userActor(sql, teacherAccount), x.id, [
+        { childId: kiran, subjects: ['maths'] },
+      ]),
+    ).toEqual({ ok: false, reason: 'not_allowed' });
   });
 
   it('two parents adding the same teacher at once both succeed for their own children', async () => {
@@ -284,13 +312,14 @@ describe('Add as my teacher from the directory (C-1 option (a))', () => {
     const b = await family();
     const x = await teacher(`Teacher ${tag()} Busy`);
     const [ra, rb] = await Promise.all([
-      addTeacherFromDirectory(sql, a.parent, x.id, [{ childId: a.kiran, subjects: ['maths'] }]),
-      addTeacherFromDirectory(sql, b.parent, x.id, [{ childId: b.kiran, subjects: ['maths'] }]),
+      addTeacherFromDirectory(sql, await userActor(sql, a.parent), x.id, [{ childId: a.kiran, subjects: ['maths'] }]),
+      addTeacherFromDirectory(sql, await userActor(sql, b.parent), x.id, [{ childId: b.kiran, subjects: ['maths'] }]),
     ]);
     expect(ra.ok && rb.ok).toBe(true);
     const requests = await listLinkRequests(sql, x.id);
     expect(requests).toHaveLength(2);
-    for (const r of requests) expect((await acceptLinkRequest(sql, x.id, r.id, '')).ok).toBe(true);
+    for (const r of requests)
+      expect((await acceptLinkRequest(sql, await userActor(sql, x.id), r.id, '')).ok).toBe(true);
     expect((await listLinkedStudents(sql, x.id)).map((s) => s.id).sort()).toEqual([a.kiran, b.kiran].sort());
   });
 });

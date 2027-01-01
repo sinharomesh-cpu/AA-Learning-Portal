@@ -5,7 +5,7 @@ import { decideProfileChange } from '@/server/admin';
 import { setBookChapters, setBookStatus } from '@/server/books';
 import { saveTeacherProfile } from '@/server/teacherProfile';
 import { removeTeacher, updateTeacherLinks } from '@/server/teacherLinks';
-import { activeLink, createAdult, createChild } from './helpers';
+import { activeLink, createAdult, createChild, userActor } from './helpers';
 import { RESPLIT, singlePdfBook } from './bookFixtures';
 import { actor, freshDatabase, settle, untilWaiting, type Pg } from './concurrency';
 
@@ -246,6 +246,8 @@ interface PathCase {
   holdR1: (x: ReservedSql, f: Fx) => Promise<unknown>;
   lastAudit: string; // the last audit insert of the transaction (fault injection point)
   primaryAudit: string;
+  /** Rows of primaryAudit one committed run writes (R-9 Option A: one per link; default 1). */
+  primaryCount?: number;
   invalidate: (x: ReservedSql, f: Fx) => Promise<unknown>;
   refusal: unknown;
 }
@@ -255,10 +257,10 @@ const CASES: PathCase[] = [
     key: 'T1 updateTeacherLinks',
     label: 'teacher links change',
     fixture: teacherFamily,
-    run: (p, f) =>
+    run: async (p, f) =>
       updateTeacherLinks(
         p,
-        f.parent,
+        await userActor(p, f.parent),
         f.teacher!,
         [{ childId: f.children[0]!, subjects: ['science', 'maths'] }],
         new Date(),
@@ -267,7 +269,9 @@ const CASES: PathCase[] = [
     ok: { ok: true, removed: false, requested: 0 },
     waitsAtAudit: 'TEACHER_LINK_REMOVED',
     holdR1: (x, f) => x`SELECT 1 FROM teacher_student_links WHERE id = ${f.links[0]!} FOR UPDATE`,
-    lastAudit: 'TEACHER_LINK_CHANGED',
+    // R-9 Option A: no aggregated TEACHER_LINK_CHANGED row any more (Kiran's subjects are unchanged, so none is
+    // written); the last audit insert is the lesson closed for Meera, whose link ends.
+    lastAudit: 'LESSON_CLOSED_BY_AA_PRO',
     primaryAudit: 'TEACHER_LINK_REMOVED',
     invalidate: (x, f) =>
       x`UPDATE guardian_links SET status = 'revoked', revoked_at = now() WHERE parent_id = ${f.parent}`,
@@ -277,12 +281,13 @@ const CASES: PathCase[] = [
     key: 'T2 removeTeacher',
     label: 'teacher removal',
     fixture: teacherFamily,
-    run: (p, f) => removeTeacher(p, f.parent, f.teacher!),
+    run: async (p, f) => removeTeacher(p, await userActor(p, f.parent), f.teacher!),
     ok: { ok: true },
     waitsAtAudit: 'TEACHER_LINK_REMOVED',
     holdR1: (x, f) => x`SELECT 1 FROM teacher_student_links WHERE id = ${f.links[0]!} FOR UPDATE`,
     lastAudit: 'LESSON_CLOSED_BY_AA_PRO',
     primaryAudit: 'TEACHER_LINK_REMOVED',
+    primaryCount: 2, // R-9 Option A: one TEACHER_LINK_REMOVED per link (Kiran and Meera)
     invalidate: (x, f) =>
       x`UPDATE guardian_links SET status = 'revoked', revoked_at = now() WHERE parent_id = ${f.parent}`,
     refusal: { ok: false, reason: 'not_found' },
@@ -393,7 +398,7 @@ describe.each(CASES)('$key: bounded whole-operation retry', (c) => {
     const before = await effects(f);
     expect(await c.run(sql, f)).toEqual(c.ok);
     expect(retries).toEqual([]);
-    expect(delta(await effects(f), before)[`audit:${c.primaryAudit}`]).toBe(1);
+    expect(delta(await effects(f), before)[`audit:${c.primaryAudit}`]).toBe(c.primaryCount ?? 1);
   });
 
   it('GENUINE deadlock, the path is the victim: the whole operation is re-run once and commits; effects equal the uncontended run', async () => {
@@ -411,7 +416,7 @@ describe.each(CASES)('$key: bounded whole-operation retry', (c) => {
       expect(await d.path).toEqual({ ok: true, value: c.ok });
       expect(retries).toEqual([{ label: c.label, code: '40P01', attempt: 1 }]); // exactly one retry, after 40P01
       expect(delta(await effects(f), before)).toEqual(expected); // audit, notifications, emails: same as uncontended
-      expect(expected[`audit:${c.primaryAudit}`]).toBe(1);
+      expect(expected[`audit:${c.primaryAudit}`]).toBe(c.primaryCount ?? 1);
     } finally {
       await d.finish('ROLLBACK').catch(() => {});
       await d.endPool();
@@ -427,7 +432,7 @@ describe.each(CASES)('$key: bounded whole-operation retry', (c) => {
       await d.finish('ROLLBACK');
       expect(await d.path).toEqual({ ok: true, value: c.ok });
       expect(retries).toEqual([]);
-      expect(delta(await effects(f), before)[`audit:${c.primaryAudit}`]).toBe(1);
+      expect(delta(await effects(f), before)[`audit:${c.primaryAudit}`]).toBe(c.primaryCount ?? 1);
     } finally {
       await d.finish('ROLLBACK').catch(() => {});
       await d.endPool();
@@ -465,7 +470,7 @@ describe.each(CASES)('$key: bounded whole-operation retry', (c) => {
     expect(await faultAttempts()).toBe(3);
     expect(retries.map((r) => r.attempt)).toEqual([1, 2]);
     expect(delta(await effects(f), before)).toEqual(expected);
-    expect(expected[`audit:${c.primaryAudit}`]).toBe(1);
+    expect(expected[`audit:${c.primaryAudit}`]).toBe(c.primaryCount ?? 1);
   });
 
   it.each(['23514', '42501', '23505'])(

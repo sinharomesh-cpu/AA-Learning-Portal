@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { FILE_PROBLEM_TEXT, type FileProblem } from '@/server/files/prepare';
 import { uploadRefusalText } from '@/lib/storage';
 import { db } from '@/server/db/client';
+import type { UserActor } from '@/server/auth/actor';
 import { getRealSession } from '@/server/session';
 import {
   editResource,
@@ -32,9 +33,14 @@ const str = (fd: FormData, key: string) => {
 };
 
 async function teacherId(): Promise<string> {
+  return (await teacherActor()).accountId;
+}
+
+/** Stage B: the actor carries the session token, which the database functions check again (UserActor). */
+async function teacherActor(): Promise<UserActor> {
   const real = await getRealSession();
   if (!real || real.session.role !== 'teacher') redirect('/sign-in');
-  return real.session.accountId;
+  return { accountId: real.session.accountId, sessionToken: real.token };
 }
 
 const NOT_LINKED =
@@ -46,9 +52,10 @@ function listNames(names: string[]): string {
 }
 
 export async function shareResourceAction(_prev: ResourceFormState, fd: FormData): Promise<ResourceFormState> {
-  const id = await teacherId();
+  const actor = await teacherActor();
+  const id = actor.accountId;
   const studentIds = fd.getAll('studentIds').filter((v): v is string => typeof v === 'string');
-  const r = await shareNewResource(db(), id, {
+  const r = await shareNewResource(db(), actor, {
     uploadId: str(fd, 'upload'),
     title: str(fd, 'title'),
     subject: str(fd, 'subject'),
@@ -100,9 +107,9 @@ export async function editResourceAction(_prev: ResourceFormState, fd: FormData)
 }
 
 export async function shareMoreAction(_prev: ResourceFormState, fd: FormData): Promise<ResourceFormState> {
-  const id = await teacherId();
+  const actor = await teacherActor();
   const studentIds = fd.getAll('studentIds').filter((v): v is string => typeof v === 'string');
-  const r = await shareWithMore(db(), id, str(fd, 'resourceId'), studentIds);
+  const r = await shareWithMore(db(), actor, str(fd, 'resourceId'), studentIds);
   if (!r.ok) {
     if (r.reason === 'invalid') return { error: 'Choose at least one student.' };
     return { error: r.reason === 'not_linked' ? NOT_LINKED : NOT_FOUND };
@@ -112,8 +119,8 @@ export async function shareMoreAction(_prev: ResourceFormState, fd: FormData): P
 }
 
 export async function unshareAction(_prev: ResourceFormState, fd: FormData): Promise<ResourceFormState> {
-  const id = await teacherId();
-  const r = await unshareResource(db(), id, str(fd, 'resourceId'), str(fd, 'studentId'));
+  const actor = await teacherActor();
+  const r = await unshareResource(db(), actor, str(fd, 'resourceId'), str(fd, 'studentId'));
   if (!r.ok) return { error: NOT_FOUND };
   revalidatePath('/teacher/resources');
   return { notice: 'Stopped sharing.', at: Date.now() };
