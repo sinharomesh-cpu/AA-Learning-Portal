@@ -62,6 +62,11 @@ export async function expectDropdownsReachable(
   const report: DropdownReport[] = [];
   for (const [wn, w, h] of opts.widths ?? WIDTHS) {
     await page.setViewportSize({ width: w, height: h });
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.screenshot({ path: `${shots}/${screen}-${wn}-closed.png`, fullPage: true });
+    }
     const pills = scope.locator('button[aria-controls][aria-expanded]');
     const n = await pills.count();
     let pillsChecked = 0;
@@ -74,6 +79,14 @@ export async function expectDropdownsReachable(
         const r = el.getBoundingClientRect();
         window.scrollBy(0, r.bottom - (window.innerHeight - 6));
       });
+      // D-1 long titles: the closed pill stays inside the window and shows its whole value.
+      const pillFit = await pill.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const cut = [...el.querySelectorAll('span')].some((sp) => sp.scrollWidth > sp.clientWidth + 1);
+        return { inside: r.left >= 0 && r.right <= document.documentElement.clientWidth + 0.5, cut };
+      });
+      expect(pillFit.inside, `${screen} ${wn}: pill ${i + 1} runs outside the window`).toBe(true);
+      expect(pillFit.cut, `${screen} ${wn}: pill ${i + 1} value is cut short`).toBe(false);
       await pill.click();
       await expect(pill).toHaveAttribute('aria-expanded', 'true');
       const panel = page.locator(`[id="${await pill.getAttribute('aria-controls')}"]`);
@@ -92,6 +105,11 @@ export async function expectDropdownsReachable(
         const text = ((await c.textContent()) ?? '').trim();
         expect(r.ok, `${screen} ${wn}: "${label}" → "${text}" is covered (the press lands on ${r.hit})`).toBe(true);
         expect(r.inWindow, `${screen} ${wn}: "${label}" → "${text}" runs outside the window`).toBe(true);
+        // D-1 long titles: the whole label is on screen (wrapped if needed), never cut short with "…".
+        const cut = await c.evaluate((node) =>
+          [...node.querySelectorAll('span')].some((sp) => sp.scrollWidth > sp.clientWidth + 1),
+        );
+        expect(cut, `${screen} ${wn}: "${label}" → "${text}" is cut short`).toBe(false);
         optionsChecked++;
       }
       await page.keyboard.press('Escape');

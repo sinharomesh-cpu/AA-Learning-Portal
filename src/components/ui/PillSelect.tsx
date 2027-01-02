@@ -34,20 +34,21 @@ export function PillSelect({
   return (
     <>
       {name ? <input type="hidden" name={name} value={value} /> : null}
-      <FilterPopover label={label} value={text} active={false} align={align} wide={wide}>
+      <FilterPopover label={label} value={text} active={false} align={align} wide={wide} fluid>
         <div className="-mx-1 flex max-h-[320px] flex-col gap-0.5 overflow-y-auto px-1">
           {options.map(([v, t]) => (
             <button
               key={v}
               type="button"
-              className={OPTION}
+              className={`${OPTION} py-2`}
               aria-pressed={value === v}
               onClick={() => {
                 setOwn(v);
                 onChange?.(v);
               }}
             >
-              <span className="min-w-0 truncate">{t}</span>
+              {/* D-1 long titles: the whole label is shown, wrapping onto more lines, never cut with "…". */}
+              <span className="min-w-0 [overflow-wrap:anywhere]">{t}</span>
               {value === v ? <Icon name="check" size={18} className="flex-none" /> : null}
             </button>
           ))}
