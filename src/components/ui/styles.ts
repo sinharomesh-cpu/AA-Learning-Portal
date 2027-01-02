@@ -4,10 +4,16 @@
  * page (the homepage keeps its own approved design).
  */
 
+// D-1 (1 Jan 2027): no overflow-hidden on the card, so drop-downs and other pop-ups opened inside a
+// card are drawn over the rest of the page instead of being cut off at its edge. The tinted header
+// rounds its own top corners (HEAD_ROUND); anything else that must stay inside the corners clips
+// itself with its own wrapper.
 export const SHELL =
-  'overflow-hidden rounded-[28px] border border-card-border bg-surface-container-lowest shadow-[0_1px_2px_rgba(19,27,46,.04),0_16px_40px_-20px_rgba(19,27,46,.22)]';
+  'rounded-[28px] border border-card-border bg-surface-container-lowest shadow-[0_1px_2px_rgba(19,27,46,.04),0_16px_40px_-20px_rgba(19,27,46,.22)]';
 export const HEAD =
   'flex flex-wrap items-start justify-between gap-4 border-b border-card-border bg-[linear-gradient(135deg,rgba(30,142,90,.08),rgba(0,97,148,.08))] px-5 py-5 sm:px-6';
+/** The card header's top corners: the card radius (28px) less its 1px border. Use with HEAD inside SHELL. */
+export const HEAD_ROUND = 'rounded-t-[27px]';
 export const BODY = 'flex flex-col gap-5 px-5 py-5 sm:px-6';
 export const GREEN = '#13774a';
 export const TILE =

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type ReactNode, useEffect, useId, useRef, useState, useTransition } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { SUBJECT_IDS, SUBJECTS } from '@/fixtures/subjects';
 import { cx } from '@/lib/cx';
@@ -41,6 +41,7 @@ export function FilterPopover({
   wide,
   align = 'left',
   variant = 'pill',
+  fluid,
 }: {
   label: string;
   value: string;
@@ -50,11 +51,41 @@ export function FilterPopover({
   wide?: boolean;
   align?: 'left' | 'right';
   variant?: 'pill' | 'sort';
+  /**
+   * D-1 long titles (BA review 2 Jan 2027): the pill's value may wrap instead of running past its container, and the
+   * open panel is at least as wide as the pill and never wider than the window. Used by PillSelect (every signed-in
+   * drop-down); the homepage filters keep their fixed sizes.
+   */
+  fluid?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // D-1 (1 Jan 2027): sideways shift that keeps the open panel inside the window (e.g. a pill near the right
+  // edge of a 390 px phone screen), measured once each time the panel opens.
+  const [shift, setShift] = useState(0);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  useLayoutEffect(() => {
+    if (!open || !panel.current) {
+      setShift(0);
+      return;
+    }
+    const room = document.documentElement.clientWidth - 8;
+    if (fluid && button.current) {
+      // As wide as its longest choice needs: at least the pill (and the usual 260/300 px), at most 480 px or the
+      // pill if wider, and never wider than the window less 8 px each side; longer labels wrap. The sideways shift
+      // below then keeps it inside the window.
+      const pill = button.current.offsetWidth;
+      const el = panel.current.style;
+      el.width = 'max-content';
+      el.minWidth = `${Math.min(Math.max(pill, wide ? 300 : 260), room - 8)}px`;
+      el.maxWidth = `${Math.min(Math.max(pill, 480), room - 8)}px`;
+    }
+    const r = panel.current.getBoundingClientRect();
+    let dx = r.right > room ? room - r.right : 0;
+    if (r.left + dx < 8) dx = 8 - r.left;
+    setShift(dx);
+  }, [open, fluid, wide]);
   const close = (focus = true) => {
     setOpen(false);
     if (focus) button.current?.focus();
@@ -80,7 +111,7 @@ export function FilterPopover({
     };
   }, [open]);
   return (
-    <div className="relative">
+    <div className={cx('relative', fluid && 'min-w-0 max-w-full')}>
       <button
         ref={button}
         type="button"
@@ -89,7 +120,9 @@ export function FilterPopover({
         aria-label={`${label}: ${value}`}
         onClick={() => setOpen((o) => !o)}
         className={cx(
-          'flex h-[52px] cursor-pointer items-center gap-2.5 rounded-full text-left text-on-surface',
+          'flex cursor-pointer items-center gap-2.5 text-left text-on-surface',
+          // fluid: same 52 px pill for one line of value; taller (same 26 px corners) only when a long value wraps.
+          fluid ? 'min-h-[52px] max-w-full rounded-[26px] py-1' : 'h-[52px] rounded-full',
           variant === 'pill'
             ? 'border bg-surface-container-lowest pl-[18px] pr-3.5 hover:border-outline'
             : 'border-0 bg-transparent px-3 text-on-surface-variant hover:bg-surface-container-low',
@@ -105,13 +138,14 @@ export function FilterPopover({
             </span>
           </>
         ) : (
-          <span className="flex flex-col">
+          <span className={cx('flex flex-col', fluid && 'min-w-0')}>
             <span className="text-[11px] font-bold uppercase leading-[14px] tracking-[.06em] text-on-surface-variant">
               {label}
             </span>
             <span
               className={cx(
-                'whitespace-nowrap text-[15px] font-bold leading-5',
+                'text-[15px] font-bold leading-5',
+                fluid ? '[overflow-wrap:anywhere]' : 'whitespace-nowrap',
                 active && 'text-on-primary-fixed-variant',
               )}
             >
@@ -130,8 +164,9 @@ export function FilterPopover({
           }}
           role="group"
           aria-label={label}
+          style={shift ? { transform: `translateX(${shift}px)` } : undefined}
           className={cx(
-            'absolute top-[62px] z-30 flex flex-col gap-3 rounded-[20px] border border-card-border bg-surface-container-lowest p-3.5 shadow-[0_20px_48px_-12px_rgba(19,27,46,.28)]',
+            'absolute top-[calc(100%+10px)] z-30 flex flex-col gap-3 rounded-[20px] border border-card-border bg-surface-container-lowest p-3.5 shadow-[0_20px_48px_-12px_rgba(19,27,46,.28)]',
             wide ? 'w-[300px]' : 'w-[260px]',
             align === 'right' ? 'right-0' : 'left-0',
           )}

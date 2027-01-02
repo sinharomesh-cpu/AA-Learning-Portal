@@ -10,6 +10,7 @@ import { SelectField } from '@/components/ui/SelectField';
 import { CHOICE_CARD, INPUT, INPUT_FIT, OVERLAY_INPUT } from '@/components/ui/styles';
 import { SUBJECTS, type SubjectId } from '@/fixtures/subjects';
 import { fromFileName, suggestChapters, type Found } from '@/lib/bookChapters';
+import { BOOK_TITLE_HINT } from '@/lib/bookLabels';
 import { cx } from '@/lib/cx';
 import { FILE_MAX_BYTES, formatFileSize } from '@/lib/filePieces';
 import { asDocLike, hasText, openPdf } from '@/lib/pdfClient';
@@ -279,11 +280,15 @@ export function NewBookForm({ kids }: { kids: ChildOption[] }) {
             className={cx(INPUT, 'min-h-12')}
             maxLength={200}
             value={title}
+            aria-describedby={`${uid}-title-hint`}
             onChange={(e) => {
               setTitle(e.target.value);
               setTitleTouched(true);
             }}
           />
+          <span id={`${uid}-title-hint`} className="text-sm leading-5 text-on-surface-variant">
+            {BOOK_TITLE_HINT}
+          </span>
         </div>
       </Panel>
 

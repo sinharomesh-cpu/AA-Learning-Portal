@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Icon } from '@/components/icons/Icon';
 import { cx } from '@/lib/cx';
-import { BODY, CHIP, CHOICE_CARD, HEAD, OVERLAY_INPUT, SHELL } from './styles';
+import { BODY, CHIP, CHOICE_CARD, HEAD, HEAD_ROUND, OVERLAY_INPUT, SHELL } from './styles';
 
 /**
  * Shared parts of the signed-in page design (OC-110): a card panel with a tinted header, chip
@@ -23,7 +23,7 @@ export function PanelHead({
 }) {
   const H = `h${level}` as 'h2' | 'h3';
   return (
-    <div className={HEAD}>
+    <div className={cx(HEAD, HEAD_ROUND)}>
       <div className="flex min-w-0 max-w-[64ch] flex-col gap-1">
         <H id={id} className="font-headline text-[24px] font-bold leading-8 sm:text-[26px]">
           {title}
