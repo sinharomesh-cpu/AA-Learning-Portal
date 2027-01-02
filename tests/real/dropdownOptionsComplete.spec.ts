@@ -14,6 +14,8 @@ import { seedChild, seedDb, seedParent } from './notificationSeed';
  *  - an expected choice is missing, or there is an unexpected one;
  *  - a choice is clipped, covered or outside the window (the element on top at its centre is not the choice);
  *  - a choice's text is cut short ("…"), or the two similar titles cannot be told apart on screen;
+ *  - the closed pill does not show the chosen value in full (cut short, overflowing the pill or the window, or the
+ *    page scrolling sideways), after every mouse, touch and keyboard selection;
  *  - a choice cannot be chosen by a real press at its centre (mouse click or touch tap, no scrollIntoView), or by
  *    the keyboard (Enter to open, Tab/Shift+Tab to the choice, Enter), or focus does not return to the pill.
  * With D1_OUT set it also saves screenshots and a JSON record (evidence collection; the assertions do not depend
@@ -74,6 +76,34 @@ async function inspect(panel: Locator) {
   );
 }
 
+/**
+ * The closed pill shows the chosen value in full: its value text equals the choice, no text inside it is cut
+ * ("…" or overflow), the value lies inside the pill, the pill lies inside the window, and the page does not scroll
+ * sideways. Fails otherwise.
+ */
+async function expectPillShows(pill: Locator, want: string, tag: string) {
+  const f = await pill.evaluate((el) => {
+    const spans = [...el.querySelectorAll('span')];
+    const value = spans[spans.length - 1]!;
+    const r = el.getBoundingClientRect();
+    const v = value.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    return {
+      value: (value.textContent ?? '').trim(),
+      cut: spans.some((sp) => sp.scrollWidth > sp.clientWidth + 1),
+      valueInside:
+        v.left >= r.left - 0.5 && v.right <= r.right + 0.5 && v.top >= r.top - 0.5 && v.bottom <= r.bottom + 0.5,
+      pillInside: r.left >= 0 && r.right <= vw + 0.5,
+      pageScrollsSideways: document.documentElement.scrollWidth > vw + 1,
+    };
+  });
+  expect(f.value, `${tag}: the pill shows the chosen value in full`).toBe(want);
+  expect(f.cut, `${tag}: the pill's value "${want}" is cut short`).toBe(false);
+  expect(f.valueInside, `${tag}: the pill's value overflows the pill`).toBe(true);
+  expect(f.pillInside, `${tag}: the pill runs outside the window`).toBe(true);
+  expect(f.pageScrollsSideways, `${tag}: the page scrolls sideways`).toBe(false);
+}
+
 async function check(p: Page, prefix: string, expected: string[], tag: string, how: 'mouse' | 'tap') {
   const pill = p.getByRole('button', { name: new RegExp(`^${prefix}: `) });
   for (const where of ['top', 'bottom'] as const) {
@@ -114,7 +144,10 @@ async function check(p: Page, prefix: string, expected: string[], tag: string, h
       else await p.mouse.click(c.x, c.y);
       await expect(pill).toHaveAttribute('aria-expanded', 'false');
       await expect(pill).toHaveAttribute('aria-label', `${prefix}: ${want}`);
+      await expectPillShows(pill, want, `${tag} ${where} ${how} "${want}"`);
       if (how === 'mouse') await expect(pill).toBeFocused();
+      if (OUT && want.includes('Part 2'))
+        await p.screenshot({ path: `${OUT}/${tag}-${where}-selected-long-title.png` });
       selected.push(want);
     }
     record.push({ tag, where, [how]: selected });
@@ -143,6 +176,7 @@ async function keyboard(p: Page, pillName: RegExp, expected: string[], tag: stri
       new RegExp(`: ${want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
     );
     await expect(pill).toBeFocused();
+    await expectPillShows(pill, want, `${tag} keyboard "${want}"`);
     chosen.push(want);
   }
   record.push({ tag, keyboard: chosen });
@@ -200,12 +234,21 @@ test('D-1 / D-1A: Subject and Which book? show every choice in full and each can
     // The two similar titles are both shown in full, in the pill too, so they can be told apart.
     await check(p, 'Book', BOOKS, `chapters-whichbook-${w}`, how);
     if (!phone) await keyboard(p, /^Book: /, BOOKS, `chapters-whichbook-${w}`);
+    // Explicitly: each long, similar title chosen, near the top and at the bottom of the window, is shown in full.
     const pill = p.getByRole('button', { name: /^Book: / });
-    const pillFit = await pill.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return { inside: r.left >= 0 && r.right <= document.documentElement.clientWidth + 0.5, text: el.textContent };
-    });
-    expect(pillFit.inside, `${w}: the Book pill stays inside the window`).toBe(true);
+    for (const where of ['top', 'bottom'] as const) {
+      for (const want of BOOKS.slice(0, 2)) {
+        await place(pill, where);
+        await pill.click();
+        await p
+          .locator(`[id="${await pill.getAttribute('aria-controls')}"]`)
+          .getByRole('button', { name: want, exact: true })
+          .focus();
+        await p.keyboard.press('Enter');
+        await expect(pill).toBeFocused();
+        await expectPillShows(pill, want, `${w} ${where} Book pill "${want}"`);
+      }
+    }
   }
   if (OUT) writeFileSync(`${OUT}/results-${info.project.name}.json`, JSON.stringify(record, null, 2));
 });
