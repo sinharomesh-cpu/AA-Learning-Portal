@@ -72,16 +72,20 @@ export function FilterPopover({
     }
     const room = document.documentElement.clientWidth - 8;
     if (fluid && button.current) {
-      // At least as wide as the pill and at least 340 px, so long labels need few lines; never wider than the
-      // window less 8 px each side (the sideways shift below then keeps it inside).
-      panel.current.style.minWidth = `${Math.min(Math.max(button.current.offsetWidth, 340), room - 8)}px`;
-      panel.current.style.maxWidth = `${room - 8}px`;
+      // As wide as its longest choice needs: at least the pill (and the usual 260/300 px), at most 480 px or the
+      // pill if wider, and never wider than the window less 8 px each side; longer labels wrap. The sideways shift
+      // below then keeps it inside the window.
+      const pill = button.current.offsetWidth;
+      const el = panel.current.style;
+      el.width = 'max-content';
+      el.minWidth = `${Math.min(Math.max(pill, wide ? 300 : 260), room - 8)}px`;
+      el.maxWidth = `${Math.min(Math.max(pill, 480), room - 8)}px`;
     }
     const r = panel.current.getBoundingClientRect();
     let dx = r.right > room ? room - r.right : 0;
     if (r.left + dx < 8) dx = 8 - r.left;
     setShift(dx);
-  }, [open, fluid]);
+  }, [open, fluid, wide]);
   const close = (focus = true) => {
     setOpen(false);
     if (focus) button.current?.focus();
